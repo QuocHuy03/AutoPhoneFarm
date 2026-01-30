@@ -3,9 +3,11 @@ import json
 from PyQt5.QtWidgets import (
     QMainWindow, QCheckBox, QVBoxLayout, QWidget, QPushButton,
     QTableWidget, QTableWidgetItem, QHBoxLayout, QFileDialog,
-    QMessageBox, QHeaderView, QLineEdit, QLabel, QTabWidget, QTextEdit
+    QMessageBox, QHeaderView, QLineEdit, QLabel, QTabWidget, QTextEdit,
+    QGroupBox, QFormLayout, QFrame
 )
-from PyQt5.QtCore import Qt, QThread
+from PyQt5.QtCore import Qt, QThread, QSize
+from PyQt5.QtGui import QFont, QColor, QPalette
 from utils.cb_helper import LDPlayer
 from app.worker import Worker
 
@@ -15,16 +17,152 @@ class MainApp(QMainWindow):
         self.config_file = "config.json"
         self.loadConfig()
         self.selected_devices = []  # Store selected LDPlayer devices
+        self.applyStyles()
         self.initUI()
+
+    def applyStyles(self):
+        self.setStyleSheet("""
+            QMainWindow {
+                background-color: #1e1e2e;
+            }
+            QTabWidget::pane {
+                border: 1px solid #313244;
+                background: #1e1e2e;
+                border-radius: 5px;
+            }
+            QTabBar::tab {
+                background: #313244;
+                color: #cdd6f4;
+                padding: 10px 20px;
+                border-top-left-radius: 5px;
+                border-top-right-radius: 5px;
+                margin-right: 2px;
+            }
+            QTabBar::tab:selected {
+                background: #45475a;
+                color: #89b4fa;
+                border-bottom: 2px solid #89b4fa;
+            }
+            QGroupBox {
+                border: 2px solid #313244;
+                border-radius: 8px;
+                margin-top: 20px;
+                font-weight: bold;
+                color: #89b4fa;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 5px 0 5px;
+            }
+            QLabel {
+                color: #cdd6f4;
+                font-size: 13px;
+            }
+            QLineEdit {
+                background-color: #313244;
+                color: #cdd6f4;
+                border: 1px solid #45475a;
+                border-radius: 4px;
+                padding: 5px;
+            }
+            QLineEdit:focus {
+                border: 1px solid #89b4fa;
+            }
+            QTextEdit {
+                background-color: #313244;
+                color: #cdd6f4;
+                border: 1px solid #45475a;
+                border-radius: 4px;
+            }
+            QPushButton {
+                background-color: #89b4fa;
+                color: #1e1e2e;
+                border-radius: 5px;
+                padding: 8px 15px;
+                font-weight: bold;
+            }
+            QPushButton:hover {
+                background-color: #b4befe;
+            }
+            QPushButton:pressed {
+                background-color: #74c7ec;
+            }
+            QPushButton#dangerBtn {
+                background-color: #f38ba8;
+            }
+            QPushButton#dangerBtn:hover {
+                background-color: #eba0ac;
+            }
+            QTableWidget {
+                background-color: #181825;
+                color: #cdd6f4;
+                gridline-color: #313244;
+                border: 1px solid #313244;
+                border-radius: 5px;
+                selection-background-color: #45475a;
+                selection-color: #89b4fa;
+                outline: none;
+            }
+            QTableWidget QWidget {
+                background-color: transparent;
+            }
+            QTableWidget::item {
+                padding: 5px;
+            }
+            QAbstractItemView {
+                background-color: #181825;
+                alternate-background-color: #1e1e2e;
+            }
+            QHeaderView {
+                background-color: #181825;
+            }
+            QHeaderView::section {
+                background-color: #313244;
+                color: #89b4fa;
+                padding: 5px;
+                border: 1px solid #1e1e2e;
+                font-weight: bold;
+            }
+            QTableCornerButton::section {
+                background-color: #313244;
+                border: 1px solid #1e1e2e;
+            }
+            QHeaderView::section:vertical {
+                border-top: 0px;
+            }
+            QHeaderView::section:horizontal {
+                border-left: 0px;
+            }
+            QCheckBox {
+                color: #cdd6f4;
+            }
+            QCheckBox::indicator {
+                width: 18px;
+                height: 18px;
+            }
+            QMessageBox {
+                background-color: #1e1e2e;
+            }
+            QMessageBox QLabel {
+                color: #cdd6f4;
+            }
+            QMessageBox QPushButton {
+                background-color: #89b4fa;
+                color: #1e1e2e;
+                border-radius: 4px;
+                padding: 5px 15px;
+            }
+        """)
 
     def loadConfig(self):
         default_path = r"E:\LDPlayer\LDPlayer9"
         self.pathLD = default_path
         self.stay_time = "60"
         self.data_list = ""
-        self.res_width = "240"
-        self.res_height = "426"
-        self.res_dpi = "120"
+        self.res_width = "540"
+        self.res_height = "960"
+        self.res_dpi = "240"
         
         if os.path.exists(self.config_file):
             try:
@@ -61,8 +199,8 @@ class MainApp(QMainWindow):
 
     def check_ld_path(self):
         if not os.path.isdir(self.pathLD):
-            QMessageBox.warning(None, "LDPlayer Not Found", 
-                                f"Could not find LDPlayer at {self.pathLD}.\nPlease select the LDPlayer installation folder.")
+            QMessageBox.warning(None, "Không tìm thấy LDPlayer", 
+                                f"Không tìm thấy LDPlayer tại {self.pathLD}.\nVui lòng chọn thư mục cài đặt LDPlayer.")
             folder = QFileDialog.getExistingDirectory(None, "Select LDPlayer Directory")
             if folder:
                 self.pathLD = folder
@@ -81,7 +219,7 @@ class MainApp(QMainWindow):
 
         # Tab 1: Devices
         self.devicesTab = QWidget()
-        self.tabs.addTab(self.devicesTab, "Devices")
+        self.tabs.addTab(self.devicesTab, "Thiết bị")
         self.initDevicesTab()
 
         # Tab 2: Click Ads
@@ -91,7 +229,7 @@ class MainApp(QMainWindow):
         
         # Tab 3: Setting
         self.settingTab = QWidget()
-        self.tabs.addTab(self.settingTab, "Setting")
+        self.tabs.addTab(self.settingTab, "Cài đặt")
         self.initSettingTab()
 
     def initDevicesTab(self):
@@ -103,7 +241,7 @@ class MainApp(QMainWindow):
 
         # Top bar with Select All
         topLayout = QHBoxLayout()
-        self.selectAllCb = QCheckBox("Select All")
+        self.selectAllCb = QCheckBox("Chọn tất cả")
         self.selectAllCb.stateChanged.connect(self.toggleSelectAll)
         topLayout.addStretch()
         topLayout.addWidget(self.selectAllCb)
@@ -112,7 +250,7 @@ class MainApp(QMainWindow):
         self.tableWidget = QTableWidget()
         self.tableWidget.setColumnCount(7)
         self.tableWidget.setHorizontalHeaderLabels(
-            ["Select", "Name", "Index", "ID", "Proxy (IP:Port)", "Data (Key|Domain)", "Status"]
+            ["Chọn", "Tên", "Index", "ID", "Proxy (IP:Port)", "Dữ liệu (Key|Domain)", "Trạng thái"]
         )
         self.tableWidget.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         layout.addWidget(self.tableWidget)
@@ -126,91 +264,103 @@ class MainApp(QMainWindow):
         layout = QVBoxLayout()
         self.clickAdsTab.setLayout(layout)
 
-        layout.addWidget(QLabel("Keyword|Domain List (One per line):"))
+        dataGroupBox = QGroupBox("Cấu hình dữ liệu mục tiêu")
+        dataLayout = QVBoxLayout()
+        dataGroupBox.setLayout(dataLayout)
+
+        dataLayout.addWidget(QLabel("Danh sách Keyword|Domain (Mỗi dòng một mục):"))
         self.dataInputArea = QTextEdit()
         self.dataInputArea.setPlaceholderText("diệt mối|dietmoigiare24h.com\nmuỗi|dietmuoi.com")
         self.dataInputArea.setPlainText(self.data_list)
-        layout.addWidget(self.dataInputArea)
+        dataLayout.addWidget(self.dataInputArea)
+        
+        layout.addWidget(dataGroupBox)
 
         buttonLayout = QHBoxLayout()
-        applyBtn = QPushButton("Apply Data to Selected")
+        applyBtn = QPushButton("Áp dụng dữ liệu cho hàng đã chọn")
         applyBtn.clicked.connect(self.applyDataToDevices)
         buttonLayout.addWidget(applyBtn)
 
-        saveBtn = QPushButton("Save All Settings")
+        saveBtn = QPushButton("Lưu tất cả cấu hình")
         saveBtn.clicked.connect(self.saveConfig)
         buttonLayout.addWidget(saveBtn)
         
         layout.addLayout(buttonLayout)
+        layout.addStretch()
 
     def initSettingTab(self):
         layout = QVBoxLayout()
         self.settingTab.setLayout(layout)
 
-        # Path setup UI
+        # LDPlayer Path Group
+        pathGroup = QGroupBox("Cài đặt LDPlayer")
         pathLayout = QHBoxLayout()
-        pathLayout.addWidget(QLabel("LDPlayer Path:"))
+        pathGroup.setLayout(pathLayout)
+        pathLayout.addWidget(QLabel("Đường dẫn:"))
         self.pathInput = QLineEdit(self.pathLD)
         pathLayout.addWidget(self.pathInput)
-        self.savePathBtn = QPushButton("Save Path")
+        self.savePathBtn = QPushButton("Cập nhật đường dẫn")
         self.savePathBtn.clicked.connect(self.updatePath)
         pathLayout.addWidget(self.savePathBtn)
-        layout.addLayout(pathLayout)
+        layout.addWidget(pathGroup)
 
-        # Configs
-        configLayout = QHBoxLayout()
-        configLayout.addWidget(QLabel("Stay Time (s):"))
+        # Automation Options Group
+        optionsGroup = QGroupBox("Thông số cấu hình")
+        optionsLayout = QFormLayout()
+        optionsGroup.setLayout(optionsLayout)
+        
         self.stayTimeInput = QLineEdit(str(self.stay_time))
-        self.stayTimeInput.setFixedWidth(60)
-        configLayout.addWidget(self.stayTimeInput)
-        
-        configLayout.addWidget(QLabel(" XPath Wait (s):"))
+        self.stayTimeInput.setFixedWidth(80)
+        optionsLayout.addRow(QLabel("Thời gian chờ (giây):"), self.stayTimeInput)
+
         self.xpathTimeoutInput = QLineEdit(str(self.xpath_timeout))
-        self.xpathTimeoutInput.setFixedWidth(40)
-        configLayout.addWidget(self.xpathTimeoutInput)
-        configLayout.addStretch()
-        layout.addLayout(configLayout)
-
-        # Resolution Settings
-        resGroup = QHBoxLayout()
-        resGroup.addWidget(QLabel("Resolution:"))
-        self.widthInput = QLineEdit(self.res_width)
-        self.widthInput.setPlaceholderText("Width")
-        self.widthInput.setFixedWidth(50)
-        resGroup.addWidget(self.widthInput)
-        resGroup.addWidget(QLabel("x"))
-        self.heightInput = QLineEdit(self.res_height)
-        self.heightInput.setPlaceholderText("Height")
-        self.heightInput.setFixedWidth(50)
-        resGroup.addWidget(self.heightInput)
-        resGroup.addWidget(QLabel(" DPI:"))
-        self.dpiInput = QLineEdit(self.res_dpi)
-        self.dpiInput.setPlaceholderText("DPI")
-        self.dpiInput.setFixedWidth(40)
-        resGroup.addWidget(self.dpiInput)
+        self.xpathTimeoutInput.setFixedWidth(80)
+        optionsLayout.addRow(QLabel("Thời gian chờ XPath (giây):"), self.xpathTimeoutInput)
         
-        resApplyBtn = QPushButton("Apply Resolution")
-        resApplyBtn.clicked.connect(self.modifyResolution)
-        resGroup.addWidget(resApplyBtn)
-        resGroup.addStretch()
-        layout.addLayout(resGroup)
-
-        # Checkboxes
-        checkLayout = QHBoxLayout()
-        self.lockWindowCb = QCheckBox("Lock Window")
+        self.lockWindowCb = QCheckBox("Khóa vị trí cửa sổ")
         self.lockWindowCb.setChecked(bool(self.lock_window))
-        self.autoCloseCb = QCheckBox("Auto Close")
+        self.autoCloseCb = QCheckBox("Tự động đóng giả lập khi hoàn thành")
         self.autoCloseCb.setChecked(bool(self.auto_close_emulator))
+        
+        checkLayout = QVBoxLayout()
         checkLayout.addWidget(self.lockWindowCb)
         checkLayout.addWidget(self.autoCloseCb)
-        checkLayout.addStretch()
-        layout.addLayout(checkLayout)
+        optionsLayout.addRow(QLabel("Tùy chọn:"), checkLayout)
         
+        layout.addWidget(optionsGroup)
+
+        # Resolution Group
+        resGroup = QGroupBox("Độ phân giải giả lập")
+        resLayout = QHBoxLayout()
+        resGroup.setLayout(resLayout)
+        
+        resLayout.addWidget(QLabel("Kích thước:"))
+        self.widthInput = QLineEdit(self.res_width)
+        self.widthInput.setPlaceholderText("Rộng")
+        self.widthInput.setFixedWidth(60)
+        resLayout.addWidget(self.widthInput)
+        resLayout.addWidget(QLabel("x"))
+        self.heightInput = QLineEdit(self.res_height)
+        self.heightInput.setPlaceholderText("Cao")
+        self.heightInput.setFixedWidth(60)
+        resLayout.addWidget(self.heightInput)
+        resLayout.addWidget(QLabel("DPI:"))
+        self.dpiInput = QLineEdit(self.res_dpi)
+        self.dpiInput.setPlaceholderText("DPI")
+        self.dpiInput.setFixedWidth(50)
+        resLayout.addWidget(self.dpiInput)
+        
+        resLayout.addStretch()
+        resApplyBtn = QPushButton("Áp dụng cho dòng chọn")
+        resApplyBtn.clicked.connect(self.modifyResolution)
+        resLayout.addWidget(resApplyBtn)
+        
+        layout.addWidget(resGroup)
         layout.addStretch()
 
     def modifyResolution(self):
         if not self.selected_devices:
-            QMessageBox.warning(self, "Error", "No devices selected.")
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
             return
 
         w = self.widthInput.text().strip()
@@ -218,7 +368,7 @@ class MainApp(QMainWindow):
         dpi = self.dpiInput.text().strip()
         
         if not w or not h or not dpi:
-            QMessageBox.warning(self, "Error", "Invalid resolution params.")
+            QMessageBox.warning(self, "Lỗi", "Thông số độ phân giải không hợp lệ.")
             return
 
         for device in self.selected_devices:
@@ -227,16 +377,16 @@ class MainApp(QMainWindow):
             lock_param = "--lockwindow 1" if self.lockWindowCb.isChecked() else "--lockwindow 0"
             ld.Modify(f"--resolution {w},{h},{dpi} {lock_param}")
         
-        QMessageBox.information(self, "Success", "Resolution/Lock applied.\nPlease restart emulators for changes to take effect.")
+        QMessageBox.information(self, "Thành công", "Đã áp dụng độ phân giải/khóa cửa sổ.\nVui lòng khởi động lại giả lập để thay đổi có hiệu lực.")
 
     def applyDataToDevices(self):
         data_lines = self.dataInputArea.toPlainText().strip().split("\n")
         if not data_lines or data_lines == [""]:
-            QMessageBox.warning(self, "Error", "Data list is empty.")
+            QMessageBox.warning(self, "Lỗi", "Danh sách dữ liệu trống.")
             return
 
         if not self.selected_devices:
-            QMessageBox.warning(self, "Error", "No devices selected.")
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
             return
 
         for i, device in enumerate(self.selected_devices):
@@ -249,7 +399,7 @@ class MainApp(QMainWindow):
                 data_pair = data_lines[i % len(data_lines)].strip()
                 self.tableWidget.setItem(row, 5, QTableWidgetItem(data_pair))
 
-        QMessageBox.information(self, "Success", "Data applied to selected devices in the table.")
+        QMessageBox.information(self, "Thành công", "Đã áp dụng dữ liệu cho các thiết bị được chọn.")
 
     def refreshDevices(self):
         self.ldplayer = LDPlayer(self.pathLD)
@@ -257,24 +407,24 @@ class MainApp(QMainWindow):
         self.populateTable()
         self.selectAllCb.setChecked(False)
         self.selected_devices = []
-        QMessageBox.information(self, "Success", "Device list refreshed.")
+        QMessageBox.information(self, "Thành công", "Đã cập nhật danh sách thiết bị.")
 
     def arrangeDevices(self):
         ld = LDPlayer(self.pathLD)
         ld.SortWnd()
-        QMessageBox.information(self, "Success", "Windows arranged.")
+        QMessageBox.information(self, "Thành công", "Đã sắp xếp cửa sổ.")
 
     def updatePath(self):
         new_path = self.pathInput.text().strip()
         if os.path.isdir(new_path):
             self.pathLD = new_path
             self.saveConfig()
-            QMessageBox.information(self, "Success", "LDPlayer path updated and saved.")
+            QMessageBox.information(self, "Thành công", "Đã cập nhật và lưu đường dẫn LDPlayer.")
             self.ldplayer = LDPlayer(self.pathLD)
             self.devices = self.ldplayer.GetDevices2()
             self.populateTable()
         else:
-            QMessageBox.warning(self, "Error", "Invalid directory path.")
+            QMessageBox.warning(self, "Lỗi", "Đường dẫn thư mục không hợp lệ.")
 
     def openLDPlayer(self, emulator_name):
         ld_player = LDPlayer(self.pathLD)
@@ -410,11 +560,11 @@ class ButtonPanel(QWidget):
 
     def initUI(self):
         layout = QHBoxLayout()
-        self.open_button = QPushButton("Open")
-        self.close_button = QPushButton("Close")
-        self.refresh_button = QPushButton("Refresh")
-        self.arrange_button = QPushButton("Arrange")
-        self.start_automation_button = QPushButton("Start Automation")
+        self.open_button = QPushButton("Mở")
+        self.close_button = QPushButton("Đóng")
+        self.refresh_button = QPushButton("Làm mới")
+        self.arrange_button = QPushButton("Sắp xếp")
+        self.start_automation_button = QPushButton("Bắt đầu")
         
         layout.addWidget(self.open_button)
         layout.addWidget(self.close_button)
