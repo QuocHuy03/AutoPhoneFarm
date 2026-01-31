@@ -179,6 +179,7 @@ class MainApp(QMainWindow):
                     self.lock_window = config.get("lock_window", False)
                     self.auto_close_emulator = config.get("auto_close_emulator", False)
                     self.use_tmproxy = config.get("use_tmproxy", False)
+                    self.repeat_count = config.get("repeat_count", "1")
                     self.device_config = config.get("device_config", {})
             except:
                 pass
@@ -200,6 +201,7 @@ class MainApp(QMainWindow):
             "lock_window": self.lockWindowCb.isChecked() if hasattr(self, 'lockWindowCb') else self.lock_window,
             "auto_close_emulator": self.autoCloseCb.isChecked() if hasattr(self, 'autoCloseCb') else self.auto_close_emulator,
             "use_tmproxy": self.useTmProxyCb.isChecked() if hasattr(self, 'useTmProxyCb') else self.use_tmproxy,
+            "repeat_count": self.repeatCountInput.text() if hasattr(self, 'repeatCountInput') else self.repeat_count,
             "device_config": self.getDeviceConfigs()
         }
         with open(self.config_file, "w", encoding="utf-8") as f:
@@ -212,9 +214,13 @@ class MainApp(QMainWindow):
             name = self.tableWidget.item(row, 1).text()
             proxy = self.tableWidget.item(row, 4).text()
             tm_key = self.tableWidget.item(row, 5).text()
+            tm_loc = self.tableWidget.item(row, 6).text()
+            tm_isp = self.tableWidget.item(row, 7).text()
             configs[name] = {
                 "proxy": proxy,
-                "tm_key": tm_key
+                "tm_key": tm_key,
+                "tm_loc": tm_loc,
+                "tm_isp": tm_isp
             }
         # Merge with existing if needed, or just overwrite?
         # Overwrite acts as save current state.
@@ -271,9 +277,9 @@ class MainApp(QMainWindow):
         layout.addLayout(topLayout)
 
         self.tableWidget = QTableWidget()
-        self.tableWidget.setColumnCount(8)
+        self.tableWidget.setColumnCount(10)
         self.tableWidget.setHorizontalHeaderLabels(
-            ["Chọn", "Tên", "Index", "ID", "Proxy (IP:Port)", "TMProxy Key", "Dữ liệu (Key|Domain)", "Trạng thái"]
+            ["Chọn", "Tên", "Index", "ID", "Proxy (IP:Port)", "TMProxy Key", "TM Loc ID", "TM ISP ID", "Dữ liệu (Key|Domain)", "Trạng thái"]
         )
         self.tableWidget.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         layout.addWidget(self.tableWidget)
@@ -339,6 +345,10 @@ class MainApp(QMainWindow):
         self.xpathTimeoutInput = QLineEdit(str(self.xpath_timeout))
         self.xpathTimeoutInput.setFixedWidth(80)
         optionsLayout.addRow(QLabel("Thời gian chờ XPath (giây):"), self.xpathTimeoutInput)
+
+        self.repeatCountInput = QLineEdit(str(self.repeat_count))
+        self.repeatCountInput.setFixedWidth(80)
+        optionsLayout.addRow(QLabel("Số lần lặp lại tìm kiếm:"), self.repeatCountInput)
         
         self.lockWindowCb = QCheckBox("Khóa vị trí cửa sổ")
         self.lockWindowCb.setChecked(bool(self.lock_window))
@@ -432,7 +442,7 @@ class MainApp(QMainWindow):
             if row is not None:
                 # Get data from list, rotate if list is shorter than selected devices
                 data_pair = data_lines[i % len(data_lines)].strip()
-                self.tableWidget.setItem(row, 6, QTableWidgetItem(data_pair))
+                self.tableWidget.setItem(row, 8, QTableWidgetItem(data_pair))
 
         QMessageBox.information(self, "Thành công", "Đã áp dụng dữ liệu cho các thiết bị được chọn.")
 
@@ -473,9 +483,46 @@ class MainApp(QMainWindow):
         ld_player.Close()
         self.updateDeviceStatus(emulator_name, "Closed")
 
+    def stopAutomation(self):
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Vui lòng chọn thiết bị cần dừng.")
+            return
+
+        count = 0
+        for device in self.selected_devices:
+            name = device["name"]
+            if hasattr(self, 'active_threads') and name in self.active_threads:
+                data = self.active_threads[name]
+                if isinstance(data, tuple):
+                    thread, worker = data
+                    worker.stop() # Soft stop: don't block
+                    self.updateDeviceStatus(name, "Đang dừng...")
+                    count += 1
+                else:
+                    # Old format fallback
+                    data.terminate()
+                    self.active_threads.pop(name, None)
+                    self.updateDeviceStatus(name, "Đã dừng")
+                    count += 1
+        
+        if count > 0:
+            print(f"Issued stop command to {count} devices.")
+        else:
+            QMessageBox.information(self, "Thông báo", "Không có tiến trình nào đang chạy trên các máy đã chọn.")
+
+
     def startAutomation(self):
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Vui lòng chọn ít nhất một thiết bị.")
+            return
+
+        # Use a set to avoid processing the same emulator name multiple times in one batch
+        processed_names = set()
         for device in self.selected_devices:
             emulator_name = device["name"]
+            if emulator_name in processed_names:
+                continue
+            processed_names.add(emulator_name)
             
             # Find the row to get Proxy and Data
             row = next((r for r in range(self.tableWidget.rowCount()) 
@@ -488,13 +535,22 @@ class MainApp(QMainWindow):
             # Nếu k dùng TMProxy thì dùng proxy cột (nếu có)
             proxy = self.tableWidget.item(row, 4).text().strip()
             tmproxy_key_row = self.tableWidget.item(row, 5).text().strip()
+            
+            try:
+                tm_loc = int(self.tableWidget.item(row, 6).text().strip() or "0")
+                tm_isp = int(self.tableWidget.item(row, 7).text().strip() or "0")
+            except:
+                tm_loc = 0
+                tm_isp = 0
 
             try:
                 stay_time = int(self.stayTimeInput.text().strip())
                 xpath_timeout = int(self.xpathTimeoutInput.text().strip())
+                repeat_count = int(self.repeatCountInput.text().strip())
             except:
                 stay_time = 60
                 xpath_timeout = 20
+                repeat_count = 1
             
             auto_close = self.autoCloseCb.isChecked()
             
@@ -502,24 +558,51 @@ class MainApp(QMainWindow):
             use_tmproxy = self.useTmProxyCb.isChecked()
             # tmproxy_key variable now comes from row
             
-            # Data List (Global)
-            data_list_global = self.dataInputArea.toPlainText().strip().split("\n")
-            data_list_global = [x.strip() for x in data_list_global if x.strip()]
+            # --- DATA SELECTION ---
+            # 1. Check table data for this device
+            item_data = self.tableWidget.item(row, 8)
+            table_data = item_data.text().strip() if item_data else ""
+            
+            if table_data:
+                data_list = [table_data]
+            else:
+                # 2. Fallback to Global Data List
+                data_list_global = self.dataInputArea.toPlainText().strip().split("\n")
+                data_list = [x.strip() for x in data_list_global if x.strip()]
 
+            if not data_list:
+                self.updateDeviceStatus(emulator_name, "Thiếu dữ liệu")
+                continue
+
+            # Check if this emulator is already running
+            if not hasattr(self, 'active_threads'):
+                self.active_threads = {}
+            
+            if emulator_name in self.active_threads:
+                data = self.active_threads[emulator_name]
+                thread = data[0] if isinstance(data, tuple) else data
+                if thread.isRunning():
+                    continue
+                else:
+                    self.active_threads.pop(emulator_name, None)
+
+            print(f"Starting automation for {emulator_name} (Data: {len(data_list)} items)")
+            
             thread = QThread()
             # Pass everything to the worker
-            worker = Worker(emulator_name, self.pathLD, proxy, stay_time, xpath_timeout, auto_close, use_tmproxy, tmproxy_key_row, data_list_global)
+            worker = Worker(emulator_name, self.pathLD, proxy, stay_time, xpath_timeout, auto_close, use_tmproxy, tmproxy_key_row, data_list, repeat_count, tm_loc, tm_isp)
             worker.moveToThread(thread)
 
-            if not hasattr(self, 'threads'):
-                self.threads = []
-            
-            self.threads.append((thread, worker))
+            # CRITICAL: Store both thread and worker to prevent Garbage Collection
+            self.active_threads[emulator_name] = (thread, worker)
 
             thread.started.connect(worker.run)
             worker.finished.connect(thread.quit)
             worker.finished.connect(worker.deleteLater)
             thread.finished.connect(thread.deleteLater)
+            # Remove from dict when finished
+            thread.finished.connect(lambda name=emulator_name: self.active_threads.pop(name, None))
+            
             worker.status_update.connect(self.updateDeviceStatus)
             
             thread.start()
@@ -554,15 +637,27 @@ class MainApp(QMainWindow):
             tm_key_item = QTableWidgetItem(tm_key_val)
             self.tableWidget.setItem(index, 5, tm_key_item)
 
+            # TM Loc ID
+            tm_loc_val = self.device_config.get(device["name"], {}).get("tm_loc", "0")
+            tm_loc_item = QTableWidgetItem(tm_loc_val)
+            tm_loc_item.setTextAlignment(Qt.AlignCenter)
+            self.tableWidget.setItem(index, 6, tm_loc_item)
+
+            # TM ISP ID
+            tm_isp_val = self.device_config.get(device["name"], {}).get("tm_isp", "0")
+            tm_isp_item = QTableWidgetItem(tm_isp_val)
+            tm_isp_item.setTextAlignment(Qt.AlignCenter)
+            self.tableWidget.setItem(index, 7, tm_isp_item)
+
             # Data Column
             data_item = QTableWidgetItem("")
-            self.tableWidget.setItem(index, 6, data_item)
+            self.tableWidget.setItem(index, 8, data_item)
 
             # Status Column
             status_item = QTableWidgetItem("Chưa khởi động")
             status_item.setFlags(status_item.flags() & ~Qt.ItemIsEditable)
             status_item.setTextAlignment(Qt.AlignCenter)
-            self.tableWidget.setItem(index, 7, status_item)
+            self.tableWidget.setItem(index, 9, status_item)
 
     def deviceSelected(self, state):
         checkbox = self.sender()
@@ -577,11 +672,11 @@ class MainApp(QMainWindow):
 
         device = self.devices[index]
         if state == Qt.Checked:
-            if device not in self.selected_devices:
+            # Check by name to prevent duplicates if devices was refreshed
+            if not any(d["name"] == device["name"] for d in self.selected_devices):
                 self.selected_devices.append(device)
         else:
-            if device in self.selected_devices:
-                self.selected_devices.remove(device)
+            self.selected_devices = [d for d in self.selected_devices if d["name"] != device["name"]]
 
     def toggleSelectAll(self, state):
         for row in range(self.tableWidget.rowCount()):
@@ -594,7 +689,7 @@ class MainApp(QMainWindow):
     def updateDeviceStatus(self, emulator_name, status):
         index = next((i for i, device in enumerate(self.devices) if device["name"] == emulator_name), None)
         if index is not None:
-            status_item = self.tableWidget.item(index, 7) # Status column is 7
+            status_item = self.tableWidget.item(index, 9) # Status column is now 9
             if status_item:
                 status_item.setTextAlignment(Qt.AlignCenter)
                 status_item.setText(status)
@@ -612,12 +707,15 @@ class ButtonPanel(QWidget):
         self.refresh_button = QPushButton("Làm mới")
         self.arrange_button = QPushButton("Sắp xếp")
         self.start_automation_button = QPushButton("Bắt đầu")
+        self.stop_automation_button = QPushButton("Dừng")
+        self.stop_automation_button.setObjectName("dangerBtn")
         
         layout.addWidget(self.open_button)
         layout.addWidget(self.close_button)
         layout.addWidget(self.refresh_button)
         layout.addWidget(self.arrange_button)
         layout.addWidget(self.start_automation_button)
+        layout.addWidget(self.stop_automation_button)
         self.setLayout(layout)
 
         self.open_button.clicked.connect(self.openDevices)
@@ -625,6 +723,7 @@ class ButtonPanel(QWidget):
         self.refresh_button.clicked.connect(self.refreshDevices)
         self.arrange_button.clicked.connect(self.arrangeDevices)
         self.start_automation_button.clicked.connect(self.startAutomation)
+        self.stop_automation_button.clicked.connect(self.stopAutomation)
 
     def openDevices(self):
         for device in self.main_app.selected_devices:
@@ -642,3 +741,6 @@ class ButtonPanel(QWidget):
 
     def startAutomation(self):
         self.main_app.startAutomation()
+
+    def stopAutomation(self):
+        self.main_app.stopAutomation()

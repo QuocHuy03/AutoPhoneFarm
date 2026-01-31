@@ -220,8 +220,22 @@ class LDPlayer:
         self.AdbLd("shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///mnt/sdcard/Pictures/")
         self.AdbLd("shell am broadcast -a android.intent.action.MEDIA_MOUNTED -d file:///sdcard/Pictures")
     def AdbLd(self, cmd):
-        # cmd should be like "shell getprop ..." or "push file /sdcard/"
-        return self.ExecuteLD(f'adb --{self.param} "{self.NameOrId}" --command "{cmd}"')
+        # First try via ldconsole (preferred)
+        res = self.ExecuteLD(f'adb --{self.param} "{self.NameOrId}" --command "{cmd}"')
+        
+        # If ldconsole fails to find the device, try direct ADB if we can find a serial
+        if "not found" in res.lower() or "error" in res.lower():
+            serial = self.GetAdbSerial()
+            if serial:
+                try:
+                    # Run direct adb command
+                    full_cmd = f"adb -s {serial} {cmd}"
+                    print(f"[{self.NameOrId}] ldconsole failed, trying direct: {full_cmd}")
+                    out = subprocess.check_output(full_cmd, shell=True, stderr=subprocess.STDOUT).decode('utf-8', errors='ignore')
+                    return out.strip()
+                except Exception as e:
+                    return f"Direct ADB Error: {e}"
+        return res
     
     def GetStatus(self):
         """Returns 1 if in android (booted), 0 otherwise."""
@@ -237,18 +251,25 @@ class LDPlayer:
                     return item[4]
         return "0"
     def GetAdbSerial(self):
+        # Try different common port mappings
+        index_int = 0
         try:
-            index = int(self.NameOrId)
-            port = 5554 + (index * 2)
-            return f"emulator-{port}"
+            index_int = int(self.NameOrId)
         except:
             list2 = self.GetDevices2()
             for item in list2:
                 if item["name"] == self.NameOrId:
-                    index = int(item["index"])
-                    port = 5554 + (index * 2)
-                    return f"emulator-{port}"
-        return None
+                    index_int = int(item["index"])
+                    break
+        
+        # Mapping 1: emulator-5554, 5556...
+        s1 = f"emulator-{5554 + (index_int * 2)}"
+        # Mapping 2: 127.0.0.1:5555, 5557...
+        s2 = f"127.0.0.1:{5555 + (index_int * 2)}"
+        
+        # We will return both or the most likely. 
+        # For now, let's return a list or just try s2 which is more common in LD9
+        return s2 # Try 127.0.0.1:5555 first as it's more common for LD9
     def GetDevices2(self):
         output = self.ExecuteLD("list2")
         Info_Devices = []

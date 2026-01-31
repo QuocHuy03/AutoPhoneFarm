@@ -9,7 +9,7 @@ class Worker(QObject):
     finished = pyqtSignal()
     status_update = pyqtSignal(str, str) # emulator_name, status
 
-    def __init__(self, emulator_name, pathLD, proxy, stay_time, xpath_timeout=20, auto_close=False, use_tmproxy=False, tmproxy_key="", data_list=None):
+    def __init__(self, emulator_name, pathLD, proxy, stay_time, xpath_timeout=20, auto_close=False, use_tmproxy=False, tmproxy_key="", data_list=None, repeat_count=1, tm_location=0, tm_isp=0):
         super().__init__()
         self.emulator_name = emulator_name
         self.pathLD = pathLD
@@ -20,50 +20,82 @@ class Worker(QObject):
         self.use_tmproxy = use_tmproxy
         self.tmproxy_key = tmproxy_key
         self.data_list = data_list if data_list else []
+        self.repeat_count = repeat_count
+        self.tm_location = tm_location
+        self.tm_isp = tm_isp
+        self._is_running = True
+
+    def stop(self):
+        self._is_running = False
 
     def run(self):
         try:
+            print(f"[{self.emulator_name}] Initializing LDPlayer...")
             self.status_update.emit(self.emulator_name, "Initializing...")
             ld = LDPlayer(self.pathLD)
             ld.Info('name', self.emulator_name)
 
             serial = ld.GetAdbSerial()
+            print(f"[{self.emulator_name}] ADB Serial: {serial}")
             if not serial:
                 self.status_update.emit(self.emulator_name, "Serial Not Found")
                 return
 
             # Wait for device to be online
-            self.status_update.emit(self.emulator_name, "Waiting for ADB...")
-            max_retries = 30
+            self.status_update.emit(self.emulator_name, "Detecting ADB...")
+            
+            # --- Robust Serial Detection ---
+            # Try Mapping 1: 127.0.0.1:5555...
+            # Try Mapping 2: emulator-5554...
+            idx = 0
+            try:
+                # Try to get index from name (e.g. LDPlayer-1 -> 1)
+                if "-" in self.emulator_name:
+                    idx = int(self.emulator_name.split("-")[-1])
+            except: pass
+            
+            potential_serials = [
+                f"127.0.0.1:{5555 + (idx * 2)}",
+                f"emulator-{5554 + (idx * 2)}",
+                f"127.0.0.1:{5555 + (idx * 1)}" # Some old versions increment by 1
+            ]
+            
+            actual_serial = None
             is_online = False
-            for i in range(max_retries):
-                status = ld.GetStatus()
-                if status == "1":
-                    out = ld.AdbLd("shell getprop sys.boot_completed")
-                    if "1" in out:
+            
+            for s in potential_serials:
+                print(f"[{self.emulator_name}] Testing serial: {s}")
+                try:
+                    test_d = u2.connect(s)
+                    if test_d.info:
+                        actual_serial = s
                         is_online = True
+                        print(f"[{self.emulator_name}] Connected to {actual_serial}")
                         break
+                except: continue
                 
-                self.status_update.emit(self.emulator_name, f"ADB Offline ({i+1}/{max_retries})")
-                time.sleep(2)
+            if not is_online:
+                 # Fallback to polling for a bit if not instantly available
+                 self.status_update.emit(self.emulator_name, "Waiting for ADB...")
+                 for i in range(15):
+                     for s in potential_serials:
+                         try:
+                             if u2.connect(s).info:
+                                 actual_serial = s
+                                 is_online = True
+                                 break
+                         except: pass
+                     if is_online: break
+                     time.sleep(2)
             
             if not is_online:
-                self.status_update.emit(self.emulator_name, "Device Timeout")
+                self.status_update.emit(self.emulator_name, "Device Not Found")
+                print(f"[{self.emulator_name}] Error: Could not connect to any serial in {potential_serials}")
                 return
 
-            # Establish u2 connection ONCE at start? or reconnect every time?
-            # It's safer to connect once but checks alive
+            # Establish u2 connection
             self.status_update.emit(self.emulator_name, "Connecting u2...")
-            d = None
-            for retry in range(3):
-                try:
-                    d = u2.connect(serial)
-                    d.info 
-                    break
-                except Exception as ce:
-                    if retry == 2: raise ce
-                    self.status_update.emit(self.emulator_name, f"u2 Retry {retry+1}...")
-                    time.sleep(3)
+            d = u2.connect(actual_serial)
             
             # --- START DATA LOOP ---
             # If no data list, maybe just run one dummy? Or return?
@@ -74,6 +106,7 @@ class Worker(QObject):
             tm_proxy_api = TMProxy(self.tmproxy_key) if self.use_tmproxy else None
 
             for index, data_item in enumerate(self.data_list):
+                if not self._is_running: break
                 progress_prefix = f"[{index+1}/{len(self.data_list)}] "
                 
                 if "|" in data_item:
@@ -87,16 +120,16 @@ class Worker(QObject):
                     d.app_stop("com.android.chrome")
                     
                     self.status_update.emit(self.emulator_name, f"{progress_prefix}Rotate IP (or fallback)...")
-                    new_proxy = tm_proxy_api.get_new_proxy(self.status_update, self.emulator_name)
+                    new_proxy = tm_proxy_api.get_new_proxy(self.status_update, self.emulator_name, self.tm_location, self.tm_isp)
                     
                     if new_proxy:
                         self.status_update.emit(self.emulator_name, f"{progress_prefix}Applying New IP: {new_proxy}")
                         ld.ChangeProxy(new_proxy)
                         time.sleep(3) # Wait for network
                     else:
-                        # Fallback: Just keep running
-                        # Message already emitted by api_helper (TMProxy Wait Xs -> Old IP)
-                        time.sleep(3) # Wait 3s for user to see the status
+                        # Fallback: Happens only if API Key is invalid or TMProxy is down
+                        self.status_update.emit(self.emulator_name, f"{progress_prefix}Proxy Fail -> Using Old IP")
+                        time.sleep(3)
                 else:
                     # Static Proxy Logic (Only once or always?)
                     # If not using TMProxy, we just set static proxy once at start mostly,
@@ -115,7 +148,7 @@ class Worker(QObject):
                 # Maybe wraps signal? For simplicity, just run.
                 
                 try:
-                    run_chrome_search(d, target_domain, self.emulator_name, self.status_update, self.stay_time, keyword, self.xpath_timeout)
+                    run_chrome_search(d, target_domain, self.emulator_name, self.status_update, self.stay_time, keyword, self.xpath_timeout, self.repeat_count, stop_check=lambda: not self._is_running)
                 except Exception as task_error:
                      self.status_update.emit(self.emulator_name, f"Task Error: {str(task_error)[:10]}")
 
