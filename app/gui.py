@@ -175,8 +175,11 @@ class MainApp(QMainWindow):
                     self.res_height = config.get("res_height", "426")
                     self.res_dpi = config.get("res_dpi", "120")
                     self.xpath_timeout = config.get("xpath_timeout", "20")
+                    self.xpath_timeout = config.get("xpath_timeout", "20")
                     self.lock_window = config.get("lock_window", False)
                     self.auto_close_emulator = config.get("auto_close_emulator", False)
+                    self.use_tmproxy = config.get("use_tmproxy", False)
+                    self.device_config = config.get("device_config", {})
             except:
                 pass
         else:
@@ -191,11 +194,31 @@ class MainApp(QMainWindow):
             "res_height": self.heightInput.text() if hasattr(self, 'heightInput') else self.res_height,
             "res_dpi": self.dpiInput.text() if hasattr(self, 'dpiInput') else self.res_dpi,
             "xpath_timeout": self.xpathTimeoutInput.text() if hasattr(self, 'xpathTimeoutInput') else self.xpath_timeout,
+            "xpath_timeout": self.xpathTimeoutInput.text() if hasattr(self, 'xpathTimeoutInput') else self.xpath_timeout,
+            "res_dpi": self.dpiInput.text() if hasattr(self, 'dpiInput') else self.res_dpi,
+            "xpath_timeout": self.xpathTimeoutInput.text() if hasattr(self, 'xpathTimeoutInput') else self.xpath_timeout,
             "lock_window": self.lockWindowCb.isChecked() if hasattr(self, 'lockWindowCb') else self.lock_window,
-            "auto_close_emulator": self.autoCloseCb.isChecked() if hasattr(self, 'autoCloseCb') else self.auto_close_emulator
+            "auto_close_emulator": self.autoCloseCb.isChecked() if hasattr(self, 'autoCloseCb') else self.auto_close_emulator,
+            "use_tmproxy": self.useTmProxyCb.isChecked() if hasattr(self, 'useTmProxyCb') else self.use_tmproxy,
+            "device_config": self.getDeviceConfigs()
         }
         with open(self.config_file, "w", encoding="utf-8") as f:
             json.dump(config, f, indent=4, ensure_ascii=False)
+
+    def getDeviceConfigs(self):
+        configs = {}
+        # Iterate all rows
+        for row in range(self.tableWidget.rowCount()):
+            name = self.tableWidget.item(row, 1).text()
+            proxy = self.tableWidget.item(row, 4).text()
+            tm_key = self.tableWidget.item(row, 5).text()
+            configs[name] = {
+                "proxy": proxy,
+                "tm_key": tm_key
+            }
+        # Merge with existing if needed, or just overwrite?
+        # Overwrite acts as save current state.
+        return configs
 
     def check_ld_path(self):
         if not os.path.isdir(self.pathLD):
@@ -248,9 +271,9 @@ class MainApp(QMainWindow):
         layout.addLayout(topLayout)
 
         self.tableWidget = QTableWidget()
-        self.tableWidget.setColumnCount(7)
+        self.tableWidget.setColumnCount(8)
         self.tableWidget.setHorizontalHeaderLabels(
-            ["Chọn", "Tên", "Index", "ID", "Proxy (IP:Port)", "Dữ liệu (Key|Domain)", "Trạng thái"]
+            ["Chọn", "Tên", "Index", "ID", "Proxy (IP:Port)", "TMProxy Key", "Dữ liệu (Key|Domain)", "Trạng thái"]
         )
         self.tableWidget.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         layout.addWidget(self.tableWidget)
@@ -326,6 +349,18 @@ class MainApp(QMainWindow):
         checkLayout.addWidget(self.lockWindowCb)
         checkLayout.addWidget(self.autoCloseCb)
         optionsLayout.addRow(QLabel("Tùy chọn:"), checkLayout)
+
+        # TMProxy Group
+        tmProxyGroup = QGroupBox("Cấu hình TMProxy")
+        tmProxyLayout = QFormLayout()
+        tmProxyGroup.setLayout(tmProxyLayout)
+        
+        self.useTmProxyCb = QCheckBox("Sử dụng TMProxy (Tự động xoay IP)")
+        self.useTmProxyCb.setChecked(bool(self.use_tmproxy))
+        tmProxyLayout.addRow(QLabel("Kích hoạt:"), self.useTmProxyCb)
+        tmProxyLayout.addRow(QLabel("Lưu ý:"), QLabel("Nhập API Key vào cột 'TMProxy Key' trong bảng thiết bị."))
+        
+        layout.addWidget(tmProxyGroup)
         
         layout.addWidget(optionsGroup)
 
@@ -397,7 +432,7 @@ class MainApp(QMainWindow):
             if row is not None:
                 # Get data from list, rotate if list is shorter than selected devices
                 data_pair = data_lines[i % len(data_lines)].strip()
-                self.tableWidget.setItem(row, 5, QTableWidgetItem(data_pair))
+                self.tableWidget.setItem(row, 6, QTableWidgetItem(data_pair))
 
         QMessageBox.information(self, "Thành công", "Đã áp dụng dữ liệu cho các thiết bị được chọn.")
 
@@ -448,13 +483,11 @@ class MainApp(QMainWindow):
             
             if row is None: continue
 
+
+            # Nếu dùng TMProxy thì bỏ qua proxy cột
+            # Nếu k dùng TMProxy thì dùng proxy cột (nếu có)
             proxy = self.tableWidget.item(row, 4).text().strip()
-            data_raw = self.tableWidget.item(row, 5).text().strip()
-            
-            if "|" in data_raw:
-                keyword, target_domain = data_raw.split("|")
-            else:
-                keyword, target_domain = "diệt mối", data_raw or "rentokil.com"
+            tmproxy_key_row = self.tableWidget.item(row, 5).text().strip()
 
             try:
                 stay_time = int(self.stayTimeInput.text().strip())
@@ -465,9 +498,17 @@ class MainApp(QMainWindow):
             
             auto_close = self.autoCloseCb.isChecked()
             
+            # TMProxy Info
+            use_tmproxy = self.useTmProxyCb.isChecked()
+            # tmproxy_key variable now comes from row
+            
+            # Data List (Global)
+            data_list_global = self.dataInputArea.toPlainText().strip().split("\n")
+            data_list_global = [x.strip() for x in data_list_global if x.strip()]
+
             thread = QThread()
             # Pass everything to the worker
-            worker = Worker(emulator_name, self.pathLD, target_domain, proxy, stay_time, keyword, xpath_timeout, auto_close)
+            worker = Worker(emulator_name, self.pathLD, proxy, stay_time, xpath_timeout, auto_close, use_tmproxy, tmproxy_key_row, data_list_global)
             worker.moveToThread(thread)
 
             if not hasattr(self, 'threads'):
@@ -504,18 +545,24 @@ class MainApp(QMainWindow):
                 self.tableWidget.setItem(index, i, item)
             
             # Proxy Column
-            proxy_item = QTableWidgetItem("")
+            proxy_val = self.device_config.get(device["name"], {}).get("proxy", "")
+            proxy_item = QTableWidgetItem(proxy_val)
             self.tableWidget.setItem(index, 4, proxy_item)
+
+            # TMProxy Key Column
+            tm_key_val = self.device_config.get(device["name"], {}).get("tm_key", "")
+            tm_key_item = QTableWidgetItem(tm_key_val)
+            self.tableWidget.setItem(index, 5, tm_key_item)
 
             # Data Column
             data_item = QTableWidgetItem("")
-            self.tableWidget.setItem(index, 5, data_item)
+            self.tableWidget.setItem(index, 6, data_item)
 
             # Status Column
             status_item = QTableWidgetItem("Chưa khởi động")
             status_item.setFlags(status_item.flags() & ~Qt.ItemIsEditable)
             status_item.setTextAlignment(Qt.AlignCenter)
-            self.tableWidget.setItem(index, 6, status_item)
+            self.tableWidget.setItem(index, 7, status_item)
 
     def deviceSelected(self, state):
         checkbox = self.sender()
@@ -547,7 +594,7 @@ class MainApp(QMainWindow):
     def updateDeviceStatus(self, emulator_name, status):
         index = next((i for i, device in enumerate(self.devices) if device["name"] == emulator_name), None)
         if index is not None:
-            status_item = self.tableWidget.item(index, 6) # Status column is 6
+            status_item = self.tableWidget.item(index, 7) # Status column is 7
             if status_item:
                 status_item.setTextAlignment(Qt.AlignCenter)
                 status_item.setText(status)

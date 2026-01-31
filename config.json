@@ -1,5 +1,34 @@
 {
-    "ldplayer_path": "E:\\LDPlayer\\LDPlayer9",
-    "stay_time": "60",
-    "data_list": "diệt mối|dietmoigiare24h.com"
+    "ldplayer_path": "D:\\LDPlayer\\LDPlayer9",
+    "stay_time": "10",
+    "data_list": "diệt mối|dietcontrungsaonam.com\ndiệt mối|dietmoi.com.vn",
+    "res_width": "240",
+    "res_height": "426",
+    "res_dpi": "120",
+    "xpath_timeout": "20",
+    "lock_window": false,
+    "auto_close_emulator": false,
+    "use_tmproxy": true,
+    "device_config": {
+        "LDPlayer": {
+            "proxy": "",
+            "tm_key": "17c482cab0b0125f7461097b0dd8657e"
+        },
+        "LDPlayer-1": {
+            "proxy": "",
+            "tm_key": ""
+        },
+        "LDPlayer-2": {
+            "proxy": "",
+            "tm_key": ""
+        },
+        "LDPlayer-3": {
+            "proxy": "",
+            "tm_key": ""
+        },
+        "LDPlayer-4": {
+            "proxy": "",
+            "tm_key": ""
+        }
+    }
 }
