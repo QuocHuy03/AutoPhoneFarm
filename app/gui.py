@@ -1,294 +1,200 @@
 import os
 import json
+import threading
 from PyQt5.QtWidgets import (
     QMainWindow, QCheckBox, QVBoxLayout, QWidget, QPushButton,
-    QTableWidget, QTableWidgetItem, QHBoxLayout, QFileDialog,
+    QTableWidget, QTableWidgetItem, QHBoxLayout,
     QMessageBox, QHeaderView, QLineEdit, QLabel, QTabWidget, QTextEdit,
-    QGroupBox, QFormLayout, QFrame
+    QGroupBox, QFormLayout, QDialog, QDialogButtonBox
 )
-from PyQt5.QtCore import Qt, QThread, QSize
-from PyQt5.QtGui import QFont, QColor, QPalette
-from utils.cb_helper import LDPlayer
+from PyQt5.QtCore import Qt, QThread
+from PyQt5.QtGui import QFont
+from utils.cb_helper import RealPhone
 from app.worker import Worker
+from PyQt5.QtWidgets import QComboBox
+import requests
+
 
 class MainApp(QMainWindow):
     def __init__(self):
         super().__init__()
         self.config_file = "config.json"
+        self.selected_devices = []   # list of {serial, model}
+        self.active_threads = {}
+        self.devices = []
+        self.device_config = {}
         self.loadConfig()
-        self.selected_devices = []  # Store selected LDPlayer devices
         self.applyStyles()
         self.initUI()
 
+    # ─────────────────────────────────────────────────────────────────
+    #  STYLES
+    # ─────────────────────────────────────────────────────────────────
     def applyStyles(self):
         self.setStyleSheet("""
-            QMainWindow {
-                background-color: #1e1e2e;
-            }
-            QTabWidget::pane {
-                border: 1px solid #313244;
-                background: #1e1e2e;
-                border-radius: 5px;
-            }
-            QTabBar::tab {
-                background: #313244;
-                color: #cdd6f4;
-                padding: 10px 20px;
-                border-top-left-radius: 5px;
-                border-top-right-radius: 5px;
-                margin-right: 2px;
-            }
-            QTabBar::tab:selected {
-                background: #45475a;
-                color: #89b4fa;
-                border-bottom: 2px solid #89b4fa;
-            }
-            QGroupBox {
-                border: 2px solid #313244;
-                border-radius: 8px;
-                margin-top: 20px;
-                font-weight: bold;
-                color: #89b4fa;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px 0 5px;
-            }
-            QLabel {
-                color: #cdd6f4;
-                font-size: 13px;
-            }
-            QLineEdit {
-                background-color: #313244;
-                color: #cdd6f4;
-                border: 1px solid #45475a;
-                border-radius: 4px;
-                padding: 5px;
-            }
-            QLineEdit:focus {
-                border: 1px solid #89b4fa;
-            }
-            QTextEdit {
-                background-color: #313244;
-                color: #cdd6f4;
-                border: 1px solid #45475a;
-                border-radius: 4px;
-            }
-            QPushButton {
-                background-color: #89b4fa;
-                color: #1e1e2e;
-                border-radius: 5px;
-                padding: 8px 15px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #b4befe;
-            }
-            QPushButton:pressed {
-                background-color: #74c7ec;
-            }
-            QPushButton#dangerBtn {
-                background-color: #f38ba8;
-            }
-            QPushButton#dangerBtn:hover {
-                background-color: #eba0ac;
-            }
-            QTableWidget {
-                background-color: #181825;
-                color: #cdd6f4;
-                gridline-color: #313244;
-                border: 1px solid #313244;
-                border-radius: 5px;
-                selection-background-color: #45475a;
-                selection-color: #89b4fa;
-                outline: none;
-            }
-            QTableWidget QWidget {
-                background-color: transparent;
-            }
-            QTableWidget::item {
-                padding: 5px;
-            }
-            QAbstractItemView {
-                background-color: #181825;
-                alternate-background-color: #1e1e2e;
-            }
-            QHeaderView {
-                background-color: #181825;
-            }
-            QHeaderView::section {
-                background-color: #313244;
-                color: #89b4fa;
-                padding: 5px;
-                border: 1px solid #1e1e2e;
-                font-weight: bold;
-            }
-            QTableCornerButton::section {
-                background-color: #313244;
-                border: 1px solid #1e1e2e;
-            }
-            QHeaderView::section:vertical {
-                border-top: 0px;
-            }
-            QHeaderView::section:horizontal {
-                border-left: 0px;
-            }
-            QCheckBox {
-                color: #cdd6f4;
-            }
-            QCheckBox::indicator {
-                width: 18px;
-                height: 18px;
-            }
-            QMessageBox {
-                background-color: #1e1e2e;
-            }
-            QMessageBox QLabel {
-                color: #cdd6f4;
-            }
-            QMessageBox QPushButton {
-                background-color: #89b4fa;
-                color: #1e1e2e;
-                border-radius: 4px;
-                padding: 5px 15px;
-            }
+            QMainWindow { background-color: #1e1e2e; }
+            QTabWidget::pane { border: 1px solid #313244; background: #1e1e2e; border-radius: 5px; }
+            QTabBar::tab { background: #313244; color: #cdd6f4; padding: 10px 20px;
+                           border-top-left-radius: 5px; border-top-right-radius: 5px; margin-right: 2px; }
+            QTabBar::tab:selected { background: #45475a; color: #89b4fa; border-bottom: 2px solid #89b4fa; }
+            QGroupBox { border: 2px solid #313244; border-radius: 8px; margin-top: 20px;
+                        font-weight: bold; color: #89b4fa; }
+            QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 5px; }
+            QLabel { color: #cdd6f4; font-size: 13px; }
+            QLineEdit { background-color: #313244; color: #cdd6f4; border: 1px solid #45475a;
+                        border-radius: 4px; padding: 5px; }
+            QLineEdit:focus { border: 1px solid #89b4fa; }
+            QTextEdit { background-color: #313244; color: #cdd6f4; border: 1px solid #45475a; border-radius: 4px; }
+            QPushButton { background-color: #89b4fa; color: #1e1e2e; border-radius: 5px;
+                          padding: 8px 15px; font-weight: bold; }
+            QPushButton:hover { background-color: #b4befe; }
+            QPushButton:pressed { background-color: #74c7ec; }
+            QPushButton#dangerBtn { background-color: #f38ba8; }
+            QPushButton#dangerBtn:hover { background-color: #eba0ac; }
+            QPushButton#warnBtn { background-color: #fab387; color: #1e1e2e; }
+            QPushButton#warnBtn:hover { background-color: #f9e2af; }
+            QTableWidget { background-color: #181825; color: #cdd6f4; gridline-color: #313244;
+                           border: 1px solid #313244; border-radius: 5px;
+                           selection-background-color: #45475a; selection-color: #89b4fa; outline: none; }
+            QTableWidget QWidget#cellContainer { background-color: transparent; }
+            QTableWidget::item { padding: 5px; }
+            QAbstractItemView { background-color: #181825; alternate-background-color: #1e1e2e; }
+            QHeaderView { background-color: #181825; }
+            QHeaderView::section { background-color: #313244; color: #89b4fa; padding: 5px;
+                                   border: 1px solid #1e1e2e; font-weight: bold; }
+            QTableCornerButton::section { background-color: #313244; border: 1px solid #1e1e2e; }
+            QCheckBox { color: #cdd6f4; }
+            QCheckBox::indicator { width: 18px; height: 18px; }
+            QMessageBox { background-color: #1e1e2e; }
+            QMessageBox QLabel { color: #cdd6f4; }
+            QMessageBox QPushButton { background-color: #89b4fa; color: #1e1e2e;
+                                      border-radius: 4px; padding: 5px 15px; }
         """)
 
+    # ─────────────────────────────────────────────────────────────────
+    #  CONFIG
+    # ─────────────────────────────────────────────────────────────────
     def loadConfig(self):
-        default_path = r"E:\LDPlayer\LDPlayer9"
-        self.pathLD = default_path
         self.stay_time = "60"
         self.data_list = ""
-        self.res_width = "540"
-        self.res_height = "960"
-        self.res_dpi = "240"
-        
+        self.xpath_timeout = "20"
+        self.repeat_count = "1"
+        self.use_tmproxy = False
+        self.reset_3g = False
+        self.reset_3g_wait = "8"
+        self.device_config = {}
+
         if os.path.exists(self.config_file):
             try:
                 with open(self.config_file, "r", encoding="utf-8") as f:
-                    config = json.load(f)
-                    self.pathLD = config.get("ldplayer_path", default_path)
-                    self.stay_time = config.get("stay_time", "60")
-                    self.data_list = config.get("data_list", "")
-                    self.res_width = config.get("res_width", "240")
-                    self.res_height = config.get("res_height", "426")
-                    self.res_dpi = config.get("res_dpi", "120")
-                    self.xpath_timeout = config.get("xpath_timeout", "20")
-                    self.xpath_timeout = config.get("xpath_timeout", "20")
-                    self.lock_window = config.get("lock_window", False)
-                    self.auto_close_emulator = config.get("auto_close_emulator", False)
-                    self.use_tmproxy = config.get("use_tmproxy", False)
-                    self.repeat_count = config.get("repeat_count", "1")
-                    self.device_config = config.get("device_config", {})
-            except:
+                    cfg = json.load(f)
+                self.stay_time = cfg.get("stay_time", "60")
+                self.data_list = cfg.get("data_list", "")
+                self.xpath_timeout = cfg.get("xpath_timeout", "20")
+                self.repeat_count = cfg.get("repeat_count", "1")
+                self.use_tmproxy = cfg.get("use_tmproxy", False)
+                self.reset_3g = cfg.get("reset_3g", False)
+                self.reset_3g_wait = cfg.get("reset_3g_wait", "8")
+                self.device_config = cfg.get("device_config", {})
+            except Exception:
                 pass
         else:
             self.saveConfig()
 
     def saveConfig(self):
-        config = {
-            "ldplayer_path": self.pathLD,
-            "stay_time": getattr(self, 'stayTimeInput', QLineEdit("60")).text() if hasattr(self, 'stayTimeInput') else self.stay_time,
+        cfg = {
+            "stay_time": self.stayTimeInput.text() if hasattr(self, 'stayTimeInput') else self.stay_time,
             "data_list": self.dataInputArea.toPlainText() if hasattr(self, 'dataInputArea') else self.data_list,
-            "res_width": self.widthInput.text() if hasattr(self, 'widthInput') else self.res_width,
-            "res_height": self.heightInput.text() if hasattr(self, 'heightInput') else self.res_height,
-            "res_dpi": self.dpiInput.text() if hasattr(self, 'dpiInput') else self.res_dpi,
             "xpath_timeout": self.xpathTimeoutInput.text() if hasattr(self, 'xpathTimeoutInput') else self.xpath_timeout,
-            "xpath_timeout": self.xpathTimeoutInput.text() if hasattr(self, 'xpathTimeoutInput') else self.xpath_timeout,
-            "res_dpi": self.dpiInput.text() if hasattr(self, 'dpiInput') else self.res_dpi,
-            "xpath_timeout": self.xpathTimeoutInput.text() if hasattr(self, 'xpathTimeoutInput') else self.xpath_timeout,
-            "lock_window": self.lockWindowCb.isChecked() if hasattr(self, 'lockWindowCb') else self.lock_window,
-            "auto_close_emulator": self.autoCloseCb.isChecked() if hasattr(self, 'autoCloseCb') else self.auto_close_emulator,
-            "use_tmproxy": self.useTmProxyCb.isChecked() if hasattr(self, 'useTmProxyCb') else self.use_tmproxy,
             "repeat_count": self.repeatCountInput.text() if hasattr(self, 'repeatCountInput') else self.repeat_count,
-            "device_config": self.getDeviceConfigs()
+            "use_tmproxy": self.useTmProxyCb.isChecked() if hasattr(self, 'useTmProxyCb') else self.use_tmproxy,
+            "reset_3g": self.reset3gCb.isChecked() if hasattr(self, 'reset3gCb') else self.reset_3g,
+            "reset_3g_wait": self.reset3gWaitInput.text() if hasattr(self, 'reset3gWaitInput') else self.reset_3g_wait,
+            "device_config": self._getDeviceConfigs(),
         }
         with open(self.config_file, "w", encoding="utf-8") as f:
-            json.dump(config, f, indent=4, ensure_ascii=False)
+            json.dump(cfg, f, indent=4, ensure_ascii=False)
 
-    def getDeviceConfigs(self):
-        configs = {}
-        # Iterate all rows
+    def _getDeviceConfigs(self):
+        configs = self.device_config.copy()
         for row in range(self.tableWidget.rowCount()):
-            name = self.tableWidget.item(row, 1).text()
-            proxy = self.tableWidget.item(row, 4).text()
-            tm_key = self.tableWidget.item(row, 5).text()
-            tm_loc = self.tableWidget.item(row, 6).text()
-            tm_isp = self.tableWidget.item(row, 7).text()
-            configs[name] = {
-                "proxy": proxy,
-                "tm_key": tm_key,
-                "tm_loc": tm_loc,
-                "tm_isp": tm_isp
-            }
-        # Merge with existing if needed, or just overwrite?
-        # Overwrite acts as save current state.
+            serial_item = self.tableWidget.item(row, 1)
+            if not serial_item:
+                continue
+            serial = serial_item.text()
+            data_col = self.tableWidget.item(row, 4).text() if self.tableWidget.item(row, 4) else ""
+            
+            if serial not in configs:
+                configs[serial] = {}
+            configs[serial]["data"] = data_col
         return configs
 
-    def check_ld_path(self):
-        if not os.path.isdir(self.pathLD):
-            QMessageBox.warning(None, "Không tìm thấy LDPlayer", 
-                                f"Không tìm thấy LDPlayer tại {self.pathLD}.\nVui lòng chọn thư mục cài đặt LDPlayer.")
-            folder = QFileDialog.getExistingDirectory(None, "Select LDPlayer Directory")
-            if folder:
-                self.pathLD = folder
-                self.saveConfig()
-                if hasattr(self, 'pathInput'):
-                    self.pathInput.setText(self.pathLD)
-            return False
-        return True
-
+    # ─────────────────────────────────────────────────────────────────
+    #  UI INIT
+    # ─────────────────────────────────────────────────────────────────
     def initUI(self):
         self.setWindowTitle("Auto Phone - @huyit32")
-        self.setGeometry(100, 100, 1100, 700)
-
+        self.setGeometry(100, 100, 1150, 720)
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
 
-        # Tab 1: Devices
         self.devicesTab = QWidget()
         self.tabs.addTab(self.devicesTab, "Thiết bị")
         self.initDevicesTab()
 
-        # Tab 2: Click Ads
         self.clickAdsTab = QWidget()
         self.tabs.addTab(self.clickAdsTab, "Click Ads")
         self.initClickAdsTab()
-        
-        # Tab 3: Setting
+
         self.settingTab = QWidget()
         self.tabs.addTab(self.settingTab, "Cài đặt")
         self.initSettingTab()
 
+    # ─────────────────────────────────────────────────────────────────
+    #  TAB: DEVICES
+    # ─────────────────────────────────────────────────────────────────
     def initDevicesTab(self):
         layout = QVBoxLayout()
         self.devicesTab.setLayout(layout)
 
-        self.ldplayer = LDPlayer(self.pathLD)
-        self.devices = self.ldplayer.GetDevices2()
-
-        # Top bar with Select All
+        # Top bar
         topLayout = QHBoxLayout()
         self.selectAllCb = QCheckBox("Chọn tất cả")
         self.selectAllCb.stateChanged.connect(self.toggleSelectAll)
-        topLayout.addStretch()
+
+        scanBtn = QPushButton("Quét Phone")
+        scanBtn.clicked.connect(self.refreshDevices)
+
+        connectWifiBtn = QPushButton("Ket noi WiFi ADB")
+        connectWifiBtn.clicked.connect(self.connectWifiDialog)
+
         topLayout.addWidget(self.selectAllCb)
+        topLayout.addStretch()
+        topLayout.addWidget(connectWifiBtn)
+        topLayout.addWidget(scanBtn)
         layout.addLayout(topLayout)
 
+        # Table: Chọn | Serial | Model | Proxy | TMKey | TM Loc | TM ISP | Dữ liệu | Trạng thái
         self.tableWidget = QTableWidget()
-        self.tableWidget.setColumnCount(10)
-        self.tableWidget.setHorizontalHeaderLabels(
-            ["Chọn", "Tên", "Index", "ID", "Proxy (IP:Port)", "TMProxy Key", "TM Loc ID", "TM ISP ID", "Dữ liệu (Key|Domain)", "Trạng thái"]
-        )
+        self.tableWidget.setColumnCount(7)
+        self.tableWidget.setHorizontalHeaderLabels([
+            "Chọn", "Serial", "Model",
+            "Proxy Hiện Tại", "Dữ liệu (Key|Domain)", "Trạng thái", "Hành động"
+        ])
         self.tableWidget.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.tableWidget.verticalHeader().setDefaultSectionSize(45) # Tăng chiều cao dòng để fit nút Set Proxy
         layout.addWidget(self.tableWidget)
 
+        # Button panel
         self.button_panel = ButtonPanel(self)
         layout.addWidget(self.button_panel)
-        
-        self.populateTable()
 
+        # Load devices
+        self.refreshDevices()
+
+    # ─────────────────────────────────────────────────────────────────
+    #  TAB: CLICK ADS
+    # ─────────────────────────────────────────────────────────────────
     def initClickAdsTab(self):
         layout = QVBoxLayout()
         self.clickAdsTab.setLayout(layout)
@@ -296,404 +202,377 @@ class MainApp(QMainWindow):
         dataGroupBox = QGroupBox("Cấu hình dữ liệu mục tiêu")
         dataLayout = QVBoxLayout()
         dataGroupBox.setLayout(dataLayout)
-
         dataLayout.addWidget(QLabel("Danh sách Keyword|Domain (Mỗi dòng một mục):"))
         self.dataInputArea = QTextEdit()
         self.dataInputArea.setPlaceholderText("diệt mối|dietmoigiare24h.com\nmuỗi|dietmuoi.com")
         self.dataInputArea.setPlainText(self.data_list)
         dataLayout.addWidget(self.dataInputArea)
-        
         layout.addWidget(dataGroupBox)
 
-        buttonLayout = QHBoxLayout()
-        applyBtn = QPushButton("Áp dụng dữ liệu cho hàng đã chọn")
+        btnLayout = QHBoxLayout()
+        applyBtn = QPushButton("Áp dụng cho hàng đã chọn")
         applyBtn.clicked.connect(self.applyDataToDevices)
-        buttonLayout.addWidget(applyBtn)
-
         saveBtn = QPushButton("Lưu tất cả cấu hình")
         saveBtn.clicked.connect(self.saveConfig)
-        buttonLayout.addWidget(saveBtn)
-        
-        layout.addLayout(buttonLayout)
+        btnLayout.addWidget(applyBtn)
+        btnLayout.addWidget(saveBtn)
+        layout.addLayout(btnLayout)
         layout.addStretch()
 
+    # ─────────────────────────────────────────────────────────────────
+    #  TAB: SETTINGS
+    # ─────────────────────────────────────────────────────────────────
     def initSettingTab(self):
         layout = QVBoxLayout()
         self.settingTab.setLayout(layout)
 
-        # LDPlayer Path Group
-        pathGroup = QGroupBox("Cài đặt LDPlayer")
-        pathLayout = QHBoxLayout()
-        pathGroup.setLayout(pathLayout)
-        pathLayout.addWidget(QLabel("Đường dẫn:"))
-        self.pathInput = QLineEdit(self.pathLD)
-        pathLayout.addWidget(self.pathInput)
-        self.savePathBtn = QPushButton("Cập nhật đường dẫn")
-        self.savePathBtn.clicked.connect(self.updatePath)
-        pathLayout.addWidget(self.savePathBtn)
-        layout.addWidget(pathGroup)
+        # ── Thông số automation ────────────────────────────────────
+        optGroup = QGroupBox("Thông số cấu hình")
+        optLayout = QFormLayout()
+        optGroup.setLayout(optLayout)
 
-        # Automation Options Group
-        optionsGroup = QGroupBox("Thông số cấu hình")
-        optionsLayout = QFormLayout()
-        optionsGroup.setLayout(optionsLayout)
-        
         self.stayTimeInput = QLineEdit(str(self.stay_time))
         self.stayTimeInput.setFixedWidth(80)
-        optionsLayout.addRow(QLabel("Thời gian chờ (giây):"), self.stayTimeInput)
+        optLayout.addRow(QLabel("Thời gian ở lại (giây):"), self.stayTimeInput)
 
         self.xpathTimeoutInput = QLineEdit(str(self.xpath_timeout))
         self.xpathTimeoutInput.setFixedWidth(80)
-        optionsLayout.addRow(QLabel("Thời gian chờ XPath (giây):"), self.xpathTimeoutInput)
+        optLayout.addRow(QLabel("Timeout XPath (giây):"), self.xpathTimeoutInput)
 
         self.repeatCountInput = QLineEdit(str(self.repeat_count))
         self.repeatCountInput.setFixedWidth(80)
-        optionsLayout.addRow(QLabel("Số lần lặp lại tìm kiếm:"), self.repeatCountInput)
-        
-        self.lockWindowCb = QCheckBox("Khóa vị trí cửa sổ")
-        self.lockWindowCb.setChecked(bool(self.lock_window))
-        self.autoCloseCb = QCheckBox("Tự động đóng giả lập khi hoàn thành")
-        self.autoCloseCb.setChecked(bool(self.auto_close_emulator))
-        
-        checkLayout = QVBoxLayout()
-        checkLayout.addWidget(self.lockWindowCb)
-        checkLayout.addWidget(self.autoCloseCb)
-        optionsLayout.addRow(QLabel("Tùy chọn:"), checkLayout)
+        optLayout.addRow(QLabel("Số lần lặp lại:"), self.repeatCountInput)
 
-        # TMProxy Group
-        tmProxyGroup = QGroupBox("Cấu hình TMProxy")
-        tmProxyLayout = QFormLayout()
-        tmProxyGroup.setLayout(tmProxyLayout)
-        
-        self.useTmProxyCb = QCheckBox("Sử dụng TMProxy (Tự động xoay IP)")
+        layout.addWidget(optGroup)
+
+        # ── TMProxy ────────────────────────────────────────────────
+        tmGroup = QGroupBox("Cấu hình TMProxy (Xoay IP qua API)")
+        tmLayout = QFormLayout()
+        tmGroup.setLayout(tmLayout)
+
+        self.useTmProxyCb = QCheckBox("Sử dụng TMProxy (tự động xoay IP)")
         self.useTmProxyCb.setChecked(bool(self.use_tmproxy))
-        tmProxyLayout.addRow(QLabel("Kích hoạt:"), self.useTmProxyCb)
-        tmProxyLayout.addRow(QLabel("Lưu ý:"), QLabel("Nhập API Key vào cột 'TMProxy Key' trong bảng thiết bị."))
-        
-        layout.addWidget(tmProxyGroup)
-        
-        layout.addWidget(optionsGroup)
+        tmLayout.addRow(QLabel("Kích hoạt:"), self.useTmProxyCb)
+        tmLayout.addRow(QLabel("Lưu ý:"), QLabel("Nhập API Key vào cột 'TMProxy Key' trong bảng thiết bị."))
 
-        # Resolution Group
-        resGroup = QGroupBox("Độ phân giải giả lập")
-        resLayout = QHBoxLayout()
-        resGroup.setLayout(resLayout)
-        
-        resLayout.addWidget(QLabel("Kích thước:"))
-        self.widthInput = QLineEdit(self.res_width)
-        self.widthInput.setPlaceholderText("Rộng")
-        self.widthInput.setFixedWidth(60)
-        resLayout.addWidget(self.widthInput)
-        resLayout.addWidget(QLabel("x"))
-        self.heightInput = QLineEdit(self.res_height)
-        self.heightInput.setPlaceholderText("Cao")
-        self.heightInput.setFixedWidth(60)
-        resLayout.addWidget(self.heightInput)
-        resLayout.addWidget(QLabel("DPI:"))
-        self.dpiInput = QLineEdit(self.res_dpi)
-        self.dpiInput.setPlaceholderText("DPI")
-        self.dpiInput.setFixedWidth(50)
-        resLayout.addWidget(self.dpiInput)
-        
-        resLayout.addStretch()
-        resApplyBtn = QPushButton("Áp dụng cho dòng chọn")
-        resApplyBtn.clicked.connect(self.modifyResolution)
-        resLayout.addWidget(resApplyBtn)
-        
-        layout.addWidget(resGroup)
+        layout.addWidget(tmGroup)
+
+        # ── Reset 3G ───────────────────────────────────────────────
+        r3gGroup = QGroupBox("Reset 3G (Đổi IP qua Mobile Data)")
+        r3gLayout = QFormLayout()
+        r3gGroup.setLayout(r3gLayout)
+
+        self.reset3gCb = QCheckBox("Tự động Reset 3G sau mỗi lần chạy (tắt/bật data)")
+        self.reset3gCb.setChecked(bool(self.reset_3g))
+        r3gLayout.addRow(QLabel("Kích hoạt:"), self.reset3gCb)
+
+        self.reset3gWaitInput = QLineEdit(str(self.reset_3g_wait))
+        self.reset3gWaitInput.setFixedWidth(60)
+        r3gLayout.addRow(QLabel("Thời gian chờ sau Reset (giây):"), self.reset3gWaitInput)
+        r3gLayout.addRow(QLabel("Lưu ý:"), QLabel("Tắt TMProxy nếu dùng Reset 3G. Yêu cầu SIM Data."))
+
+        layout.addWidget(r3gGroup)
         layout.addStretch()
 
-    def modifyResolution(self):
+    # ─────────────────────────────────────────────────────────────────
+    #  DEVICE MANAGEMENT
+    # ─────────────────────────────────────────────────────────────────
+    def refreshDevices(self):
+        """Scan ADB for connected real phones."""
+        self.devices = RealPhone.get_devices()
+        self.selected_devices = []
+        if hasattr(self, 'selectAllCb'):
+            self.selectAllCb.setChecked(False)
+        self.populateTable()
+        if not self.devices:
+            QMessageBox.information(self, "Thông báo",
+                "Không tìm thấy thiết bị nào.\n"
+                "• Đảm bảo đã bật USB Debugging\n"
+                "• Kết nối cáp USB hoặc dùng ADB WiFi")
+
+    def populateTable(self):
+        self.tableWidget.setRowCount(len(self.devices))
+        for row, dev in enumerate(self.devices):
+            serial = dev["serial"]
+            model = dev["model"]
+            saved = self.device_config.get(serial, {})
+
+            # Col 0: checkbox
+            container = QWidget()
+            container.setObjectName("cellContainer")
+            c_layout = QHBoxLayout(container)
+            cb = QCheckBox()
+            c_layout.addWidget(cb)
+            c_layout.setAlignment(Qt.AlignCenter)
+            c_layout.setContentsMargins(0, 0, 0, 0)
+            cb.stateChanged.connect(self.deviceSelected)
+            self.tableWidget.setCellWidget(row, 0, container)
+
+            # Col 1: Serial
+            self._setReadOnly(row, 1, serial)
+            # Col 2: Model
+            self._setReadOnly(row, 2, model)
+            # Col 3: Proxy
+            # Just display current proxy state (can be 'None' initially)
+            self._setReadOnly(row, 3, saved.get("current_proxy", "None"), center=True)
+            # Col 4: Data
+            self.tableWidget.setItem(row, 4, QTableWidgetItem(saved.get("data", "")))
+            # Col 5: Status
+            self._setReadOnly(row, 5, "Chưa khởi động", center=True)
+            # Col 6: Action Button
+            action_widget = QWidget()
+            action_widget.setObjectName("cellContainer")
+            action_layout = QHBoxLayout(action_widget)
+            action_layout.setContentsMargins(4, 4, 4, 4)
+            btn_proxy = QPushButton("Set Proxy")
+            btn_proxy.clicked.connect(lambda checked, s=serial: self.openProxyDialog(s))
+            action_layout.addWidget(btn_proxy)
+            self.tableWidget.setCellWidget(row, 6, action_widget)
+
+    def _setReadOnly(self, row, col, text, center=False):
+        item = QTableWidgetItem(text)
+        item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+        if center:
+            item.setTextAlignment(Qt.AlignCenter)
+        self.tableWidget.setItem(row, col, item)
+
+    def deviceSelected(self, state):
+        sender = self.sender()
+        for row in range(self.tableWidget.rowCount()):
+            widget = self.tableWidget.cellWidget(row, 0)
+            if widget and widget.findChild(QCheckBox) == sender:
+                dev = self.devices[row]
+                if state == Qt.Checked:
+                    if not any(d["serial"] == dev["serial"] for d in self.selected_devices):
+                        self.selected_devices.append(dev)
+                else:
+                    self.selected_devices = [d for d in self.selected_devices
+                                             if d["serial"] != dev["serial"]]
+                return
+
+    def toggleSelectAll(self, state):
+        for row in range(self.tableWidget.rowCount()):
+            w = self.tableWidget.cellWidget(row, 0)
+            if w:
+                cb = w.findChild(QCheckBox)
+                if cb:
+                    cb.setChecked(state == Qt.Checked)
+
+    def updateDeviceStatus(self, serial, status):
+        for row, dev in enumerate(self.devices):
+            if dev["serial"] == serial:
+                item = self.tableWidget.item(row, 8)
+                if item:
+                    item.setText(status)
+                    item.setTextAlignment(Qt.AlignCenter)
+                return
+
+    # ─────────────────────────────────────────────────────────────────
+    #  ACTIONS
+    # ─────────────────────────────────────────────────────────────────
+    def reset3GSelected(self):
+        """Reset 3G (mobile data toggle) on selected devices."""
         if not self.selected_devices:
             QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
             return
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, "Resetting 3G...")
+            def do_reset(s=serial):
+                try:
+                    wait = int(self.reset3gWaitInput.text().strip() if hasattr(self, 'reset3gWaitInput') else "8")
+                except:
+                    wait = 8
+                RealPhone.reset_3g(s, wait)
+                self.updateDeviceStatus(s, "3G Reset ✓")
+            t = threading.Thread(target=do_reset, daemon=True)
+            t.start()
 
-        w = self.widthInput.text().strip()
-        h = self.heightInput.text().strip()
-        dpi = self.dpiInput.text().strip()
-        
-        if not w or not h or not dpi:
-            QMessageBox.warning(self, "Lỗi", "Thông số độ phân giải không hợp lệ.")
+    def rebootSelected(self):
+        """Reboot selected devices."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
             return
+        reply = QMessageBox.question(self, "Xác nhận", 
+            f"Reboot {len(self.selected_devices)} thiết bị?",
+            QMessageBox.Yes | QMessageBox.No)
+        if reply != QMessageBox.Yes:
+            return
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, "Rebooting...")
+            def do_reboot(s=serial):
+                RealPhone.reboot(s)
+                RealPhone.wait_for_boot(s)
+                self.updateDeviceStatus(s, "Reboot ✓")
+            t = threading.Thread(target=do_reboot, daemon=True)
+            t.start()
 
-        for device in self.selected_devices:
-            ld = LDPlayer(self.pathLD)
-            ld.Info('name', device["name"])
-            lock_param = "--lockwindow 1" if self.lockWindowCb.isChecked() else "--lockwindow 0"
-            ld.Modify(f"--resolution {w},{h},{dpi} {lock_param}")
-        
-        QMessageBox.information(self, "Thành công", "Đã áp dụng độ phân giải/khóa cửa sổ.\nVui lòng khởi động lại giả lập để thay đổi có hiệu lực.")
+    def connectWifiDialog(self):
+        """Custom styled dialog to connect WiFi ADB device."""
+        dlg = StyledDialog("Ket noi WiFi ADB",
+                           "Nhap IP:Port (VD: 192.168.1.5:5555):",
+                           placeholder="192.168.1.100:5555",
+                           parent=self)
+        dlg.setStyleSheet(self.styleSheet())
+        if dlg.exec_() == QDialog.Accepted:
+            text = dlg.getValue().strip()
+            if text:
+                parts = text.split(":")
+                ip = parts[0]
+                port = int(parts[1]) if len(parts) > 1 else 5555
+                result = RealPhone.connect_wifi(ip, port)
+                msg = QMessageBox(self)
+                msg.setWindowTitle("Ket qua ADB")
+                msg.setText(result)
+                msg.setStyleSheet(self.styleSheet())
+                msg.exec_()
+                self.refreshDevices()
+
+    def openProxyDialog(self, serial):
+        if serial not in self.device_config:
+            self.device_config[serial] = {}
+        cfg = self.device_config[serial]
+        dlg = ProxyDialog(
+            serial,
+            tm_key=cfg.get("tm_key", ""),
+            tm_loc=cfg.get("tm_loc", "0"),
+            tm_isp=cfg.get("tm_isp", "0"),
+            parent=self
+        )
+        if dlg.exec_() == QDialog.Accepted:
+            new_data = dlg.get_data()
+            cfg.update(new_data)
+            self.saveConfig()
+            self.refreshDevices() # Refresh to show UI updates if needed
+            QMessageBox.information(self, "Lưu thành công", f"Đã cập nhật Proxy cho {serial}")
 
     def applyDataToDevices(self):
-        data_lines = self.dataInputArea.toPlainText().strip().split("\n")
-        if not data_lines or data_lines == [""]:
+        lines = self.dataInputArea.toPlainText().strip().split("\n")
+        if not lines or lines == [""]:
             QMessageBox.warning(self, "Lỗi", "Danh sách dữ liệu trống.")
             return
-
         if not self.selected_devices:
             QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
             return
-
-        for i, device in enumerate(self.selected_devices):
-            # Find the row in tableWidget
-            row = next((r for r in range(self.tableWidget.rowCount()) 
-                       if self.tableWidget.item(r, 1).text() == device["name"]), None)
-            
+        for i, dev in enumerate(self.selected_devices):
+            row = next((r for r in range(self.tableWidget.rowCount())
+                        if self.tableWidget.item(r, 1) and
+                        self.tableWidget.item(r, 1).text() == dev["serial"]), None)
             if row is not None:
-                # Get data from list, rotate if list is shorter than selected devices
-                data_pair = data_lines[i % len(data_lines)].strip()
-                self.tableWidget.setItem(row, 8, QTableWidgetItem(data_pair))
+                pair = lines[i % len(lines)].strip()
+                self.tableWidget.setItem(row, 4, QTableWidgetItem(pair)) # Dữ liệu is now Col 4
+        QMessageBox.information(self, "Thành công", "Đã áp dụng dữ liệu.")
 
-        QMessageBox.information(self, "Thành công", "Đã áp dụng dữ liệu cho các thiết bị được chọn.")
-
-    def refreshDevices(self):
-        self.ldplayer = LDPlayer(self.pathLD)
-        self.devices = self.ldplayer.GetDevices2()
-        self.populateTable()
-        self.selectAllCb.setChecked(False)
-        self.selected_devices = []
-        QMessageBox.information(self, "Thành công", "Đã cập nhật danh sách thiết bị.")
-
-    def arrangeDevices(self):
-        ld = LDPlayer(self.pathLD)
-        ld.SortWnd()
-        QMessageBox.information(self, "Thành công", "Đã sắp xếp cửa sổ.")
-
-    def updatePath(self):
-        new_path = self.pathInput.text().strip()
-        if os.path.isdir(new_path):
-            self.pathLD = new_path
-            self.saveConfig()
-            QMessageBox.information(self, "Thành công", "Đã cập nhật và lưu đường dẫn LDPlayer.")
-            self.ldplayer = LDPlayer(self.pathLD)
-            self.devices = self.ldplayer.GetDevices2()
-            self.populateTable()
-        else:
-            QMessageBox.warning(self, "Lỗi", "Đường dẫn thư mục không hợp lệ.")
-
-    def openLDPlayer(self, emulator_name):
-        ld_player = LDPlayer(self.pathLD)
-        ld_player.Info('name', emulator_name)
-        ld_player.Start()
-        self.updateDeviceStatus(emulator_name, "Running")
-
-    def closeLDPlayer(self, emulator_name):
-        ld_player = LDPlayer(self.pathLD)
-        ld_player.Info('name', emulator_name)
-        ld_player.Close()
-        self.updateDeviceStatus(emulator_name, "Closed")
-
-    def stopAutomation(self):
-        if not self.selected_devices:
-            QMessageBox.warning(self, "Lỗi", "Vui lòng chọn thiết bị cần dừng.")
-            return
-
-        count = 0
-        for device in self.selected_devices:
-            name = device["name"]
-            if hasattr(self, 'active_threads') and name in self.active_threads:
-                data = self.active_threads[name]
-                if isinstance(data, tuple):
-                    thread, worker = data
-                    worker.stop() # Soft stop: don't block
-                    self.updateDeviceStatus(name, "Đang dừng...")
-                    count += 1
-                else:
-                    # Old format fallback
-                    data.terminate()
-                    self.active_threads.pop(name, None)
-                    self.updateDeviceStatus(name, "Đã dừng")
-                    count += 1
-        
-        if count > 0:
-            print(f"Issued stop command to {count} devices.")
-        else:
-            QMessageBox.information(self, "Thông báo", "Không có tiến trình nào đang chạy trên các máy đã chọn.")
-
-
+    # ─────────────────────────────────────────────────────────────────
+    #  AUTOMATION
+    # ─────────────────────────────────────────────────────────────────
     def startAutomation(self):
         if not self.selected_devices:
             QMessageBox.warning(self, "Lỗi", "Vui lòng chọn ít nhất một thiết bị.")
             return
 
-        # Use a set to avoid processing the same emulator name multiple times in one batch
-        processed_names = set()
-        for device in self.selected_devices:
-            emulator_name = device["name"]
-            if emulator_name in processed_names:
+        try:
+            stay_time = int(self.stayTimeInput.text().strip())
+            xpath_timeout = int(self.xpathTimeoutInput.text().strip())
+            repeat_count = int(self.repeatCountInput.text().strip())
+        except:
+            stay_time, xpath_timeout, repeat_count = 60, 20, 1
+
+        use_tmproxy = self.useTmProxyCb.isChecked()
+        do_reset_3g = self.reset3gCb.isChecked()
+        try:
+            reset_wait = int(self.reset3gWaitInput.text().strip())
+        except:
+            reset_wait = 8
+
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+
+            row = next((r for r in range(self.tableWidget.rowCount())
+                        if self.tableWidget.item(r, 1) and
+                        self.tableWidget.item(r, 1).text() == serial), None)
+            if row is None:
                 continue
-            processed_names.add(emulator_name)
-            
-            # Find the row to get Proxy and Data
-            row = next((r for r in range(self.tableWidget.rowCount()) 
-                       if self.tableWidget.item(r, 1).text() == emulator_name), None)
-            
-            if row is None: continue
 
-
-            # Nếu dùng TMProxy thì bỏ qua proxy cột
-            # Nếu k dùng TMProxy thì dùng proxy cột (nếu có)
-            proxy = self.tableWidget.item(row, 4).text().strip()
-            tmproxy_key_row = self.tableWidget.item(row, 5).text().strip()
-            
+            cfg = self.device_config.get(serial, {})
+            proxy = cfg.get("proxy", "")
+            tm_key = cfg.get("tm_key", "")
             try:
-                tm_loc = int(self.tableWidget.item(row, 6).text().strip() or "0")
-                tm_isp = int(self.tableWidget.item(row, 7).text().strip() or "0")
+                tm_loc = int(cfg.get("tm_loc", 0))
+                tm_isp = int(cfg.get("tm_isp", 0))
             except:
-                tm_loc = 0
-                tm_isp = 0
+                tm_loc = tm_isp = 0
 
-            try:
-                stay_time = int(self.stayTimeInput.text().strip())
-                xpath_timeout = int(self.xpathTimeoutInput.text().strip())
-                repeat_count = int(self.repeatCountInput.text().strip())
-            except:
-                stay_time = 60
-                xpath_timeout = 20
-                repeat_count = 1
-            
-            auto_close = self.autoCloseCb.isChecked()
-            
-            # TMProxy Info
-            use_tmproxy = self.useTmProxyCb.isChecked()
-            # tmproxy_key variable now comes from row
-            
-            # --- DATA SELECTION ---
-            # 1. Check table data for this device
-            item_data = self.tableWidget.item(row, 8)
+            item_data = self.tableWidget.item(row, 4) # Dữ liệu is col 4
             table_data = item_data.text().strip() if item_data else ""
-            
             if table_data:
                 data_list = [table_data]
             else:
-                # 2. Fallback to Global Data List
-                data_list_global = self.dataInputArea.toPlainText().strip().split("\n")
-                data_list = [x.strip() for x in data_list_global if x.strip()]
+                global_data = self.dataInputArea.toPlainText().strip().split("\n")
+                data_list = [x.strip() for x in global_data if x.strip()]
 
             if not data_list:
-                self.updateDeviceStatus(emulator_name, "Thiếu dữ liệu")
+                self.updateDeviceStatus(serial, "Thiếu dữ liệu")
                 continue
 
-            # Check if this emulator is already running
-            if not hasattr(self, 'active_threads'):
-                self.active_threads = {}
-            
-            if emulator_name in self.active_threads:
-                data = self.active_threads[emulator_name]
-                thread = data[0] if isinstance(data, tuple) else data
+            # Skip if already running
+            if serial in self.active_threads:
+                entry = self.active_threads[serial]
+                thread = entry[0] if isinstance(entry, tuple) else entry
                 if thread.isRunning():
                     continue
-                else:
-                    self.active_threads.pop(emulator_name, None)
+                self.active_threads.pop(serial)
 
-            print(f"Starting automation for {emulator_name} (Data: {len(data_list)} items)")
-            
             thread = QThread()
-            # Pass everything to the worker
-            worker = Worker(emulator_name, self.pathLD, proxy, stay_time, xpath_timeout, auto_close, use_tmproxy, tmproxy_key_row, data_list, repeat_count, tm_loc, tm_isp)
+            worker = Worker(
+                serial=serial,
+                proxy=proxy,
+                stay_time=stay_time,
+                xpath_timeout=xpath_timeout,
+                use_tmproxy=use_tmproxy,
+                tmproxy_key=tm_key,
+                data_list=data_list,
+                repeat_count=repeat_count,
+                tm_location=tm_loc,
+                tm_isp=tm_isp,
+                reset_3g=do_reset_3g,
+                reset_3g_wait=reset_wait
+            )
             worker.moveToThread(thread)
-
-            # CRITICAL: Store both thread and worker to prevent Garbage Collection
-            self.active_threads[emulator_name] = (thread, worker)
+            self.active_threads[serial] = (thread, worker)
 
             thread.started.connect(worker.run)
             worker.finished.connect(thread.quit)
             worker.finished.connect(worker.deleteLater)
             thread.finished.connect(thread.deleteLater)
-            # Remove from dict when finished
-            thread.finished.connect(lambda name=emulator_name: self.active_threads.pop(name, None))
-            
+            thread.finished.connect(lambda s=serial: self.active_threads.pop(s, None))
             worker.status_update.connect(self.updateDeviceStatus)
-            
+
             thread.start()
+            print(f"[{serial}] Automation started.")
 
-    def populateTable(self):
-        self.tableWidget.setRowCount(len(self.devices))
-        for index, device in enumerate(self.devices):
-            # Centered checkbox
-            container = QWidget()
-            c_layout = QHBoxLayout(container)
-            checkbox = QCheckBox()
-            c_layout.addWidget(checkbox)
-            c_layout.setAlignment(Qt.AlignCenter)
-            c_layout.setContentsMargins(0, 0, 0, 0)
-            checkbox.stateChanged.connect(self.deviceSelected)
-
-            self.tableWidget.setCellWidget(index, 0, container)
-            
-            for i, key in enumerate(["name", "index", "id"], 1):
-                item = QTableWidgetItem(device[key])
-                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
-                item.setTextAlignment(Qt.AlignCenter)
-                self.tableWidget.setItem(index, i, item)
-            
-            # Proxy Column
-            proxy_val = self.device_config.get(device["name"], {}).get("proxy", "")
-            proxy_item = QTableWidgetItem(proxy_val)
-            self.tableWidget.setItem(index, 4, proxy_item)
-
-            # TMProxy Key Column
-            tm_key_val = self.device_config.get(device["name"], {}).get("tm_key", "")
-            tm_key_item = QTableWidgetItem(tm_key_val)
-            self.tableWidget.setItem(index, 5, tm_key_item)
-
-            # TM Loc ID
-            tm_loc_val = self.device_config.get(device["name"], {}).get("tm_loc", "0")
-            tm_loc_item = QTableWidgetItem(tm_loc_val)
-            tm_loc_item.setTextAlignment(Qt.AlignCenter)
-            self.tableWidget.setItem(index, 6, tm_loc_item)
-
-            # TM ISP ID
-            tm_isp_val = self.device_config.get(device["name"], {}).get("tm_isp", "0")
-            tm_isp_item = QTableWidgetItem(tm_isp_val)
-            tm_isp_item.setTextAlignment(Qt.AlignCenter)
-            self.tableWidget.setItem(index, 7, tm_isp_item)
-
-            # Data Column
-            data_item = QTableWidgetItem("")
-            self.tableWidget.setItem(index, 8, data_item)
-
-            # Status Column
-            status_item = QTableWidgetItem("Chưa khởi động")
-            status_item.setFlags(status_item.flags() & ~Qt.ItemIsEditable)
-            status_item.setTextAlignment(Qt.AlignCenter)
-            self.tableWidget.setItem(index, 9, status_item)
-
-    def deviceSelected(self, state):
-        checkbox = self.sender()
-        # Find the row by checking which cell widget contains this checkbox
-        for row in range(self.tableWidget.rowCount()):
-            widget = self.tableWidget.cellWidget(row, 0)
-            if widget and widget.findChild(QCheckBox) == checkbox:
-                index = row
-                break
-        else:
+    def stopAutomation(self):
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Vui lòng chọn thiết bị cần dừng.")
             return
+        count = 0
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            if serial in self.active_threads:
+                entry = self.active_threads[serial]
+                if isinstance(entry, tuple):
+                    _, worker = entry
+                    worker.stop()
+                    self.updateDeviceStatus(serial, "Đang dừng...")
+                    count += 1
+        if count == 0:
+            QMessageBox.information(self, "Thông báo", "Không có tiến trình nào đang chạy.")
 
-        device = self.devices[index]
-        if state == Qt.Checked:
-            # Check by name to prevent duplicates if devices was refreshed
-            if not any(d["name"] == device["name"] for d in self.selected_devices):
-                self.selected_devices.append(device)
-        else:
-            self.selected_devices = [d for d in self.selected_devices if d["name"] != device["name"]]
 
-    def toggleSelectAll(self, state):
-        for row in range(self.tableWidget.rowCount()):
-            widget = self.tableWidget.cellWidget(row, 0)
-            if widget:
-                cb = widget.findChild(QCheckBox)
-                if cb:
-                    cb.setChecked(state == Qt.Checked)
-
-    def updateDeviceStatus(self, emulator_name, status):
-        index = next((i for i, device in enumerate(self.devices) if device["name"] == emulator_name), None)
-        if index is not None:
-            status_item = self.tableWidget.item(index, 9) # Status column is now 9
-            if status_item:
-                status_item.setTextAlignment(Qt.AlignCenter)
-                status_item.setText(status)
-
+# ─────────────────────────────────────────────────────────────────────────────
+#  BUTTON PANEL
+# ─────────────────────────────────────────────────────────────────────────────
 class ButtonPanel(QWidget):
     def __init__(self, main_app):
         super().__init__()
@@ -702,45 +581,193 @@ class ButtonPanel(QWidget):
 
     def initUI(self):
         layout = QHBoxLayout()
-        self.open_button = QPushButton("Mở")
-        self.close_button = QPushButton("Đóng")
-        self.refresh_button = QPushButton("Làm mới")
-        self.arrange_button = QPushButton("Sắp xếp")
-        self.start_automation_button = QPushButton("Bắt đầu")
-        self.stop_automation_button = QPushButton("Dừng")
-        self.stop_automation_button.setObjectName("dangerBtn")
-        
-        layout.addWidget(self.open_button)
-        layout.addWidget(self.close_button)
-        layout.addWidget(self.refresh_button)
-        layout.addWidget(self.arrange_button)
-        layout.addWidget(self.start_automation_button)
-        layout.addWidget(self.stop_automation_button)
+
+        self.reset3gBtn = QPushButton("Reset 3G")
+        self.reset3gBtn.setObjectName("warnBtn")
+        self.rebootBtn = QPushButton("Reboot")
+        self.rebootBtn.setObjectName("warnBtn")
+        self.startBtn = QPushButton("Bat dau")
+        self.stopBtn = QPushButton("Dung")
+        self.stopBtn.setObjectName("dangerBtn")
+
+        layout.addWidget(self.reset3gBtn)
+        layout.addWidget(self.rebootBtn)
+        layout.addStretch()
+        layout.addWidget(self.startBtn)
+        layout.addWidget(self.stopBtn)
         self.setLayout(layout)
 
-        self.open_button.clicked.connect(self.openDevices)
-        self.close_button.clicked.connect(self.closeDevices)
-        self.refresh_button.clicked.connect(self.refreshDevices)
-        self.arrange_button.clicked.connect(self.arrangeDevices)
-        self.start_automation_button.clicked.connect(self.startAutomation)
-        self.stop_automation_button.clicked.connect(self.stopAutomation)
+        self.reset3gBtn.clicked.connect(self.main_app.reset3GSelected)
+        self.rebootBtn.clicked.connect(self.main_app.rebootSelected)
+        self.startBtn.clicked.connect(self.main_app.startAutomation)
+        self.stopBtn.clicked.connect(self.main_app.stopAutomation)
 
-    def openDevices(self):
-        for device in self.main_app.selected_devices:
-            self.main_app.openLDPlayer(device["name"])
 
-    def closeDevices(self):
-        for device in self.main_app.selected_devices:
-            self.main_app.closeLDPlayer(device["name"])
+# ─────────────────────────────────────────────────────────────────────────────
+#  STYLED DIALOG  –  dark-theme input dialog (replaces QInputDialog)
+# ─────────────────────────────────────────────────────────────────────────────
+class StyledDialog(QDialog):
+    def __init__(self, title, label, placeholder="", parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setMinimumWidth(380)
+        self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
 
-    def refreshDevices(self):
-        self.main_app.refreshDevices()
+        layout = QVBoxLayout(self)
+        layout.setSpacing(12)
+        layout.setContentsMargins(18, 18, 18, 14)
 
-    def arrangeDevices(self):
-        self.main_app.arrangeDevices()
+        lbl = QLabel(label)
+        layout.addWidget(lbl)
 
-    def startAutomation(self):
-        self.main_app.startAutomation()
+        self.lineEdit = QLineEdit()
+        self.lineEdit.setPlaceholderText(placeholder)
+        self.lineEdit.setMinimumHeight(32)
+        layout.addWidget(self.lineEdit)
 
-    def stopAutomation(self):
-        self.main_app.stopAutomation()
+        # Buttons
+        btnBox = QHBoxLayout()
+        btnBox.addStretch()
+        self.okBtn = QPushButton("OK")
+        self.okBtn.setFixedWidth(90)
+        self.okBtn.setDefault(True)
+        self.cancelBtn = QPushButton("Huy")
+        self.cancelBtn.setFixedWidth(90)
+        self.cancelBtn.setObjectName("dangerBtn")
+        btnBox.addWidget(self.okBtn)
+        btnBox.addWidget(self.cancelBtn)
+        layout.addLayout(btnBox)
+
+        self.okBtn.clicked.connect(self.accept)
+        self.cancelBtn.clicked.connect(self.reject)
+
+        self.setStyleSheet("""
+            QDialog { background-color: #1e1e2e; }
+            QLabel { color: #cdd6f4; font-size: 13px; }
+            QLineEdit, QComboBox {
+                background-color: #313244;
+                color: #cdd6f4;
+                border: 1px solid #45475a;
+                border-radius: 4px;
+                padding: 6px;
+                font-size: 13px;
+            }
+            QLineEdit:focus, QComboBox:focus { border: 1px solid #89b4fa; }
+            QPushButton {
+                background-color: #89b4fa;
+                color: #1e1e2e;
+                border-radius: 5px;
+                padding: 8px 15px;
+                font-weight: bold;
+                font-size: 13px;
+            }
+            QPushButton:hover { background-color: #b4befe; }
+            QPushButton:pressed { background-color: #74c7ec; }
+            QPushButton#dangerBtn { background-color: #f38ba8; }
+            QPushButton#dangerBtn:hover { background-color: #eba0ac; }
+        """)
+
+    def getValue(self):
+        return self.lineEdit.text()
+
+class ProxyDialog(QDialog):
+    def __init__(self, serial, tm_key="", tm_loc="0", tm_isp="0", parent=None):
+        super().__init__(parent)
+        self.serial = serial
+        self.setWindowTitle(f"Cài đặt Proxy: {serial}")
+        self.setMinimumWidth(450)
+        self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(12)
+        layout.setContentsMargins(18, 18, 18, 14)
+
+        form = QFormLayout()
+
+        # Key Input
+        self.keyInput = QLineEdit(tm_key)
+        self.keyInput.setPlaceholderText("Nhập TMProxy API Key...")
+        form.addRow(QLabel("API Key:"), self.keyInput)
+
+        # Check Button
+        self.btnCheck = QPushButton("Check API (Load Loc/ISP)")
+        self.btnCheck.clicked.connect(self.load_api_data)
+        form.addRow("", self.btnCheck)
+
+        # Loc & ISP Comboboxes
+        self.comboLoc = QComboBox()
+        self.comboLoc.addItem(str(tm_loc), str(tm_loc))
+        
+        self.comboIsp = QComboBox()
+        self.comboIsp.addItem(str(tm_isp), str(tm_isp))
+
+        form.addRow(QLabel("Location:"), self.comboLoc)
+        form.addRow(QLabel("ISP:"), self.comboIsp)
+        
+        layout.addLayout(form)
+
+        # Dialog Buttons
+        btnBox = QHBoxLayout()
+        btnBox.addStretch()
+        self.okBtn = QPushButton("Save")
+        self.okBtn.setDefault(True)
+        self.cancelBtn = QPushButton("Cancel")
+        self.cancelBtn.setObjectName("dangerBtn")
+        btnBox.addWidget(self.okBtn)
+        btnBox.addWidget(self.cancelBtn)
+        layout.addLayout(btnBox)
+
+        self.okBtn.clicked.connect(self.accept)
+        self.cancelBtn.clicked.connect(self.reject)
+
+        self.setStyleSheet(parent.styleSheet() if parent else "")
+        self.original_loc = tm_loc
+        self.original_isp = tm_isp
+
+    def load_api_data(self):
+        from utils.api_helper import TMProxy
+        self.btnCheck.setText("Loading...")
+        self.btnCheck.setEnabled(False)
+
+        # Create worker thread so UI doesn't freeze
+        def fetch_data():
+            try:
+                locs = TMProxy.get_locations()
+                isps = TMProxy.get_isps()
+            except Exception:
+                locs, isps = [], []
+            return locs, isps
+
+        import threading
+        def worker():
+            locs, isps = fetch_data()
+            import time
+            time.sleep(0.1) # Simulate
+            self.update_combos(locs, isps)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def update_combos(self, locs, isps):
+        self.comboLoc.clear()
+        self.comboLoc.addItem("0 - Random", "0")
+        for loc in locs:
+            self.comboLoc.addItem(loc['name'], str(loc['id_location']))
+            if str(loc['id_location']) == str(self.original_loc):
+                self.comboLoc.setCurrentIndex(self.comboLoc.count() - 1)
+
+        self.comboIsp.clear()
+        self.comboIsp.addItem("0 - Random", "0")
+        for isp in isps:
+            self.comboIsp.addItem(isp['name'], str(isp['id_isp']))
+            if str(isp['id_isp']) == str(self.original_isp):
+                self.comboIsp.setCurrentIndex(self.comboIsp.count() - 1)
+
+        self.btnCheck.setText("Check API")
+        self.btnCheck.setEnabled(True)
+
+    def get_data(self):
+        return {
+            "tm_key": self.keyInput.text().strip(),
+            "tm_loc": self.comboLoc.currentData() or "0",
+            "tm_isp": self.comboIsp.currentData() or "0",
+        }

@@ -1,45 +1,18 @@
 {
-    "ldplayer_path": "E:\\LDPlayer\\LDPlayer9",
     "stay_time": "10",
     "data_list": "diệt mối|dietcontrungsaonam.com\ndiệt mối|dichvudietcontrung24h.com\ndiệt mối|congtydietmoi24h.com",
-    "res_width": "240",
-    "res_height": "426",
-    "res_dpi": "120",
     "xpath_timeout": "20",
-    "lock_window": true,
-    "auto_close_emulator": true,
+    "repeat_count": "1",
     "use_tmproxy": true,
-    "repeat_count": "10",
+    "reset_3g": false,
+    "reset_3g_wait": "8",
     "device_config": {
-        "LDPlayer": {
-            "proxy": "",
-            "tm_key": "17c482cab0b0125f7461097b0dd8657e",
-            "tm_loc": "0",
-            "tm_isp": "0"
-        },
-        "LDPlayer-1": {
-            "proxy": "",
-            "tm_key": "17c482cab0b0125f7461097b0dd8657e",
-            "tm_loc": "19",
-            "tm_isp": "0"
-        },
-        "LDPlayer-2": {
+        "223ddf901f057ece": {
             "proxy": "",
             "tm_key": "",
             "tm_loc": "0",
-            "tm_isp": "0"
-        },
-        "LDPlayer-3": {
-            "proxy": "",
-            "tm_key": "",
-            "tm_loc": "0",
-            "tm_isp": "0"
-        },
-        "LDPlayer-4": {
-            "proxy": "",
-            "tm_key": "",
-            "tm_loc": "0",
-            "tm_isp": "0"
+            "tm_isp": "0",
+            "data": ""
         }
     }
 }

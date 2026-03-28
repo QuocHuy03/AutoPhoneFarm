@@ -78,7 +78,32 @@ class TMProxy:
             except Exception as e:
                 if status_signal:
                     status_signal.emit(emulator_name, f"TMProxy Net Err: {str(e)[:20]}")
-                # For network errors, we might want to retry as well or return None
-                # Let's retry after 5s for network blips
-                time.sleep(5)
-                continue
+                # Don't loop infinitely on general exceptions (like connection refused)
+                # Just return None so the automation can continue or fail gracefully
+                return None
+
+    @staticmethod
+    def get_locations():
+        """Fetch available locations from TMProxy API"""
+        url = "https://tmproxy.com/api/proxy/location"
+        try:
+            res = requests.post(url, headers={'accept': 'application/json'}, json={}, timeout=5)
+            data = res.json()
+            if data.get('code') == 0 and 'data' in data and 'locations' in data['data']:
+                return data['data']['locations']
+        except Exception:
+            pass
+        return []
+
+    @staticmethod
+    def get_isps():
+        """Fetch available ISPs from TMProxy API"""
+        url = "https://tmproxy.com/api/proxy/isp"
+        try:
+            res = requests.post(url, headers={'accept': 'application/json'}, json={}, timeout=5)
+            data = res.json()
+            if data.get('code') == 0 and 'data' in data and 'list_isp' in data['data']:
+                return data['data']['list_isp']
+        except Exception:
+            pass
+        return []
