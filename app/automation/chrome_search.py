@@ -1,5 +1,9 @@
 import time
 import random
+from app.automation.anti_detect import (
+    human_type, random_sleep, organic_warmup, jitter_click,
+    human_scroll, simulate_reading
+)
 
 # ─────────────────────────────────────────────────────────────────
 #  CONSTANTS  –  Chrome resource IDs (tiếng Anh)
@@ -46,6 +50,7 @@ DISMISS_TEXTS = [
 ACK_TEXTS = [
     "Got it",    # EN
     "Tôi hiểu", # VI
+    "Tiếp tục", # VI (mới)
     "OK",
 ]
 
@@ -133,9 +138,19 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
     current_success = 0
     needs_setup     = True
 
+    # Giới hạn số lần thử lại tối đa (chống vòng lặp vô hạn)
+    max_retries = 3
+    current_try = 0
+
     while current_success < target_success:
         if stop_check and stop_check():
             return
+
+        current_try += 1
+        if current_try > max_retries:
+            status_signal.emit(emulator_name, f"Failed after {max_retries} retries. Skipping.")
+            print(f"[{emulator_name}] Max retries ({max_retries}) reached for '{keyword}'. Aborting current item.")
+            break
         try:
             # ── SETUP PHASE ─────────────────────────────────────────
             if needs_setup:
@@ -145,15 +160,15 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
                 status_signal.emit(emulator_name, "Waking screen...")
                 try:
                     d.screen_on()  # Ép sáng màn hình
-                    time.sleep(1)
+                    random_sleep(0.8, 1.5)
                     try:
                         d.unlock() # Hàm mở khoá chuẩn của uiautomator2 (mở khoá vuốt)
                     except:
                         pass
-                    # Vẫn vuốt thêm 1 cái tạt cực mạnh từ sát đáy (95%) lên đỉnh (5%) với tốc độ siêu nhanh (0.1) làm backup
+                    # Vuốt mở khoá backup
                     w, h = d.window_size()
                     d.swipe(w // 2, int(h * 0.95), w // 2, int(h * 0.05), duration=0.1)
-                    time.sleep(1)
+                    random_sleep(0.8, 1.5)
                 except Exception as e:
                     print(f"Wake err: {e}")
 
@@ -165,7 +180,7 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
                 except Exception:
                     pass
                 d.app_start(app_pkg)
-                time.sleep(3)
+                random_sleep(3, 5)
 
                 # 3. Bỏ qua màn hình đăng nhập (nếu có)
                 dismissed = False
@@ -186,7 +201,7 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
                             pass
                 if dismissed:
                     status_signal.emit(emulator_name, f"{progress} Skip login...")
-                    time.sleep(1)
+                    random_sleep(0.8, 1.5)
 
                 # 4. Bấm "Got it" / "Tôi hiểu" (nếu có)
                 acked = False
@@ -206,7 +221,22 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
                             pass
                 if acked:
                     status_signal.emit(emulator_name, f"{progress} Got it...")
-                    time.sleep(1)
+                    random_sleep(0.8, 1.5)
+
+                # 4.5. Xử lý popup xin quyền thông báo (Android 13+)
+                try:
+                    for txt in ["Không cho phép", "Don't allow", "Từ chối", "Deny"]:
+                        el_perm = d(text=txt)
+                        if el_perm.wait(timeout=0.5):
+                            el_perm.click()
+                            status_signal.emit(emulator_name, f"{progress} Denied notifications...")
+                            random_sleep(0.5, 1.0)
+                            break
+                except Exception:
+                    pass
+
+                # ── ORGANIC WARMUP: tìm kiếm ngẫu nhiên trước keyword chính ──
+                organic_warmup(d, status_signal, emulator_name, stop_check)
 
                 # 5. Click search box → nhập keyword → Enter
                 status_signal.emit(emulator_name, f"{progress} Searching: {keyword}")
@@ -232,11 +262,12 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
                     continue
 
                 el_search.click()
-                time.sleep(0.5)
-                d.send_keys(keyword, clear=True)
-                time.sleep(0.3)
+                random_sleep(0.4, 0.8)
+                # Gõ keyword kiểu người thật (từng ký tự)
+                human_type(d, keyword, serial=emulator_name)
+                random_sleep(0.3, 0.7)
                 d.press("enter")
-                time.sleep(5)  # Chờ kết quả tải
+                random_sleep(4, 7)  # Chờ kết quả tải (ngẫu nhiên)
 
                 # 6. Xác nhận có quảng cáo không (Chờ tối đa 10s cho web tải)
                 status_signal.emit(emulator_name, f"{progress} Waiting for results...")
@@ -247,12 +278,12 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
                     if _has_ads(d):
                         has_ads_found = True
                         break
-                    time.sleep(1)
+                    random_sleep(0.8, 1.5)
 
                 if not has_ads_found:
                     status_signal.emit(emulator_name, "No Ads -> Restarting...")
                     needs_setup = True
-                    time.sleep(2)
+                    random_sleep(2, 4)
                     continue
 
                 needs_setup = False
@@ -297,14 +328,13 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
                             print(f"[{emulator_name}] Could not read ad data: {e}")
 
                         status_signal.emit(emulator_name, f"{progress} Found! Clicking...")
+                        # Delay ngẫu nhiên trước khi click (người thật không click ngay lập tức)
+                        random_sleep(0.5, 2.0)
                         try:
-                            # Do Chrome WebView thỉnh thoảng nuốt click của Object nên ta tính toạ độ center và click cứng.
                             bounds = el.info.get("bounds")
                             if bounds:
-                                cx = (bounds["left"] + bounds["right"]) // 2
-                                cy = (bounds["top"] + bounds["bottom"]) // 2
-                                print(f"[{emulator_name}] Execute hard-click at {cx}, {cy}")
-                                d.click(cx, cy)
+                                # Click lệch tâm ngẫu nhiên (anti-detect)
+                                jitter_click(d, bounds, serial=emulator_name)
                             elif hasattr(el, 'click'):
                                 el.click()
                             else:
@@ -317,33 +347,17 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
                             found = False
                             break
 
-                    # Cuộn MẠNH tay hơn ~40% màn hình 
-                    # Kéo từ y=0.75 lên y=0.35
-                    try:
-                        w, h = d.window_size()
-                        d.swipe(w // 2, int(h * 0.75), w // 2, int(h * 0.35), duration=0.3)
-                    except Exception as swipe_err:
-                        print(f"[{emulator_name}] Swipe warning (system overlay?): {swipe_err}")
-                    time.sleep(1.0) # Đợi tải content
+                    # Cuộn ngẫu nhiên (anti-detect)
+                    human_scroll(d, direction="down")
+                    random_sleep(0.8, 1.5)  # Đợi tải content
 
 
                 if found:
-                    # Ở lại trang, thao tác ngẫu nhiên
-                    status_signal.emit(emulator_name, f"{progress} Simulating {stay_time}s...")
-                    time.sleep(3)
-                    start = time.time()
-                    while time.time() - start < stay_time:
-                        if stop_check and stop_check():
-                            return
-                        action = random.choice(["up", "down", "idle", "idle"])
-                        try:
-                            if action == "up":
-                                d.swipe_ext("up", scale=random.uniform(0.2, 0.5))
-                            elif action == "down":
-                                d.swipe_ext("down", scale=random.uniform(0.2, 0.4))
-                        except Exception:
-                            pass
-                        time.sleep(random.randint(2, 5))
+                    # Mô phỏng đọc trang với hành vi thực (anti-detect)
+                    actual_stay = stay_time + random.randint(-10, 15)  # ±randomize stay time
+                    actual_stay = max(20, actual_stay)  # tối thiểu 20s
+                    status_signal.emit(emulator_name, f"{progress} Reading {actual_stay}s...")
+                    simulate_reading(d, actual_stay, stop_check, serial=emulator_name)
 
                     current_success += 1
                     status_signal.emit(emulator_name, f"Done {current_success}/{target_success}")
@@ -352,6 +366,7 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
                 else:
                     status_signal.emit(emulator_name, f"{progress} Not found → Retry...")
                     needs_setup = True
+                    random_sleep(2, 5)
             else:
                 # Không có target domain → đếm là xong
                 current_success = target_success
@@ -360,6 +375,6 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
             status_signal.emit(emulator_name, f"Err: {str(e)[:20]}")
             print(f"[{emulator_name}] Error: {e}")
             needs_setup = True
-            time.sleep(2)
+            random_sleep(2, 5)
 
     status_signal.emit(emulator_name, "All Done")

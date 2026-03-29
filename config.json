@@ -4,14 +4,13 @@
     "xpath_timeout": "20",
     "repeat_count": "1",
     "use_tmproxy": true,
-    "reset_3g": false,
+    "reset_3g": true,
     "reset_3g_wait": "8",
     "device_config": {
-        "223ddf901f057ece": {
-            "proxy": "",
+        "RF8XC0GJ8GN": {
             "tm_key": "",
-            "tm_loc": "0",
-            "tm_isp": "0",
+            "tm_loc": "26",
+            "tm_isp": "1",
             "data": ""
         }
     }

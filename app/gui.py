@@ -5,14 +5,16 @@ from PyQt5.QtWidgets import (
     QMainWindow, QCheckBox, QVBoxLayout, QWidget, QPushButton,
     QTableWidget, QTableWidgetItem, QHBoxLayout,
     QMessageBox, QHeaderView, QLineEdit, QLabel, QTabWidget, QTextEdit,
-    QGroupBox, QFormLayout, QDialog, QDialogButtonBox
+    QGroupBox, QFormLayout, QDialog, QDialogButtonBox, QInputDialog, QFileDialog,
+    QGridLayout
 )
 from PyQt5.QtCore import Qt, QThread
 from PyQt5.QtGui import QFont
-from utils.cb_helper import RealPhone
+from utils.cb_helper import RealPhone, ADB
 from app.worker import Worker
 from PyQt5.QtWidgets import QComboBox
 import requests
+import os
 
 
 class MainApp(QMainWindow):
@@ -32,7 +34,7 @@ class MainApp(QMainWindow):
     # ─────────────────────────────────────────────────────────────────
     def applyStyles(self):
         self.setStyleSheet("""
-            QMainWindow { background-color: #1e1e2e; }
+            QMainWindow, QDialog { background-color: #1e1e2e; }
             QTabWidget::pane { border: 1px solid #313244; background: #1e1e2e; border-radius: 5px; }
             QTabBar::tab { background: #313244; color: #cdd6f4; padding: 10px 20px;
                            border-top-left-radius: 5px; border-top-right-radius: 5px; margin-right: 2px; }
@@ -41,9 +43,11 @@ class MainApp(QMainWindow):
                         font-weight: bold; color: #89b4fa; }
             QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 5px; }
             QLabel { color: #cdd6f4; font-size: 13px; }
-            QLineEdit { background-color: #313244; color: #cdd6f4; border: 1px solid #45475a;
-                        border-radius: 4px; padding: 5px; }
-            QLineEdit:focus { border: 1px solid #89b4fa; }
+            QLineEdit, QComboBox { background-color: #313244; color: #cdd6f4; border: 1px solid #45475a;
+                                   border-radius: 4px; padding: 5px; }
+            QLineEdit:focus, QComboBox:focus { border: 1px solid #89b4fa; }
+            QComboBox::drop-down { border: none; }
+            QComboBox QAbstractItemView { background-color: #1e1e2e; color: #cdd6f4; selection-background-color: #45475a; }
             QTextEdit { background-color: #313244; color: #cdd6f4; border: 1px solid #45475a; border-radius: 4px; }
             QPushButton { background-color: #89b4fa; color: #1e1e2e; border-radius: 5px;
                           padding: 8px 15px; font-weight: bold; }
@@ -122,7 +126,7 @@ class MainApp(QMainWindow):
             if not serial_item:
                 continue
             serial = serial_item.text()
-            data_col = self.tableWidget.item(row, 4).text() if self.tableWidget.item(row, 4) else ""
+            data_col = self.tableWidget.item(row, 5).text() if self.tableWidget.item(row, 5) else ""
             
             if serial not in configs:
                 configs[serial] = {}
@@ -176,11 +180,12 @@ class MainApp(QMainWindow):
 
         # Table: Chọn | Serial | Model | Proxy | TMKey | TM Loc | TM ISP | Dữ liệu | Trạng thái
         self.tableWidget = QTableWidget()
-        self.tableWidget.setColumnCount(7)
+        self.tableWidget.setColumnCount(8)
         self.tableWidget.setHorizontalHeaderLabels([
-            "Chọn", "Serial", "Model",
-            "Proxy Hiện Tại", "Dữ liệu (Key|Domain)", "Trạng thái", "Hành động"
+            "Chọn", "Serial", "Model", "Pin/Nhiệt",
+            "Proxy / IP", "Dữ liệu (Key|Domain)", "Trạng thái", "Hành động"
         ])
+        self.tableWidget.horizontalHeader().setDefaultAlignment(Qt.AlignCenter)
         self.tableWidget.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.tableWidget.verticalHeader().setDefaultSectionSize(45) # Tăng chiều cao dòng để fit nút Set Proxy
         layout.addWidget(self.tableWidget)
@@ -309,17 +314,21 @@ class MainApp(QMainWindow):
             self.tableWidget.setCellWidget(row, 0, container)
 
             # Col 1: Serial
-            self._setReadOnly(row, 1, serial)
+            self._setReadOnly(row, 1, serial, center=True)
             # Col 2: Model
-            self._setReadOnly(row, 2, model)
-            # Col 3: Proxy
+            self._setReadOnly(row, 2, model, center=True)
+            # Col 3: Pin/Nhiệt
+            self._setReadOnly(row, 3, "N/A", center=True)
+            # Col 4: Proxy
             # Just display current proxy state (can be 'None' initially)
-            self._setReadOnly(row, 3, saved.get("current_proxy", "None"), center=True)
-            # Col 4: Data
-            self.tableWidget.setItem(row, 4, QTableWidgetItem(saved.get("data", "")))
-            # Col 5: Status
-            self._setReadOnly(row, 5, "Chưa khởi động", center=True)
-            # Col 6: Action Button
+            self._setReadOnly(row, 4, saved.get("current_proxy", "None"), center=True)
+            # Col 5: Data
+            item_data = QTableWidgetItem(saved.get("data", ""))
+            item_data.setTextAlignment(Qt.AlignCenter)
+            self.tableWidget.setItem(row, 5, item_data)
+            # Col 6: Status
+            self._setReadOnly(row, 6, "Chưa khởi động", center=True)
+            # Col 7: Action Button
             action_widget = QWidget()
             action_widget.setObjectName("cellContainer")
             action_layout = QHBoxLayout(action_widget)
@@ -327,7 +336,8 @@ class MainApp(QMainWindow):
             btn_proxy = QPushButton("Set Proxy")
             btn_proxy.clicked.connect(lambda checked, s=serial: self.openProxyDialog(s))
             action_layout.addWidget(btn_proxy)
-            self.tableWidget.setCellWidget(row, 6, action_widget)
+            action_layout.setAlignment(Qt.AlignCenter)
+            self.tableWidget.setCellWidget(row, 7, action_widget)
 
     def _setReadOnly(self, row, col, text, center=False):
         item = QTableWidgetItem(text)
@@ -361,9 +371,18 @@ class MainApp(QMainWindow):
     def updateDeviceStatus(self, serial, status):
         for row, dev in enumerate(self.devices):
             if dev["serial"] == serial:
-                item = self.tableWidget.item(row, 8)
+                item = self.tableWidget.item(row, 6) # Column 6 is Trạng thái
                 if item:
                     item.setText(status)
+                    item.setTextAlignment(Qt.AlignCenter)
+                return
+
+    def updateDeviceBattery(self, serial, info):
+        for row, dev in enumerate(self.devices):
+            if dev["serial"] == serial:
+                item = self.tableWidget.item(row, 3) # Column 3 is Pin/Nhiệt
+                if item:
+                    item.setText(info)
                     item.setTextAlignment(Qt.AlignCenter)
                 return
 
@@ -406,6 +425,231 @@ class MainApp(QMainWindow):
                 RealPhone.wait_for_boot(s)
                 self.updateDeviceStatus(s, "Reboot ✓")
             t = threading.Thread(target=do_reboot, daemon=True)
+            t.start()
+
+    def clearChromeSelected(self):
+        """Clear Chrome data on selected devices."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, "Clearing Chrome...")
+            def do_clear(s=serial):
+                RealPhone.app_stop(s, "com.android.chrome")
+                RealPhone.app_clear(s, "com.android.chrome")
+                self.updateDeviceStatus(s, "Chrome Cleared ✓")
+            t = threading.Thread(target=do_clear, daemon=True)
+            t.start()
+
+    def checkIPSelected(self):
+        """Check current public IP of selected devices."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, "Checking IP...")
+            def do_check(s=serial):
+                ip = RealPhone.check_ip(s)
+                self.updateDeviceStatus(s, f"IP: {ip}")
+                # Also update proxy column (4) with current IP
+                for row, d in enumerate(self.devices):
+                    if d["serial"] == s:
+                        item = self.tableWidget.item(row, 4)
+                        if item:
+                            item.setText(ip)
+                            item.setTextAlignment(Qt.AlignCenter)
+                        break
+            t = threading.Thread(target=do_check, daemon=True)
+            t.start()
+            
+    def checkBatterySelected(self):
+        """Check battery level and temperature of selected devices."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, "Kiểm tra Pin...")
+            def do_check(s=serial):
+                info = RealPhone.get_battery(s)
+                self.updateDeviceBattery(s, info)
+                self.updateDeviceStatus(s, "Đã cập nhật Pin")
+            t = threading.Thread(target=do_check, daemon=True)
+            t.start()
+
+    def airplaneModeSelected(self):
+        """Toggle airplane mode on selected devices to change IP."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, "Airplane toggle...")
+            def do_airplane(s=serial):
+                RealPhone.toggle_airplane(s, wait_seconds=8)
+                self.updateDeviceStatus(s, "Airplane ✓")
+            t = threading.Thread(target=do_airplane, daemon=True)
+            t.start()
+
+    def removeProxySelected(self):
+        """Remove proxy from selected devices."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, "Removing proxy...")
+            def do_remove(s=serial):
+                RealPhone.remove_proxy(s)
+                self.updateDeviceStatus(s, "Proxy Removed ✓")
+                for row, d in enumerate(self.devices):
+                    if d["serial"] == s:
+                        item = self.tableWidget.item(row, 4)
+                        if item:
+                            item.setText("None")
+                        break
+            t = threading.Thread(target=do_remove, daemon=True)
+            t.start()
+
+    def killAppsSelected(self):
+        """Kill all running apps on selected devices."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, "Killing apps...")
+            def do_kill(s=serial):
+                RealPhone.kill_all_apps(s)
+                self.updateDeviceStatus(s, "Apps Killed ✓")
+            t = threading.Thread(target=do_kill, daemon=True)
+            t.start()
+
+    def screenshotSelected(self):
+        """Take screenshot from selected devices and open."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, "Screenshot...")
+            def do_screenshot(s=serial):
+                path = RealPhone.screenshot(s)
+                self.updateDeviceStatus(s, f"Screenshot ✓")
+                # Open the screenshot
+                try:
+                    os.startfile(path)
+                except Exception:
+                    pass
+            t = threading.Thread(target=do_screenshot, daemon=True)
+            t.start()
+
+    def findPhoneSelected(self):
+        """Find the selected phones by playing sound and waking screen."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, "Tìm điện thoại...")
+            def do_find(s=serial):
+                RealPhone.find_phone(s)
+                self.updateDeviceStatus(s, "Đang chuông 🔊")
+            t = threading.Thread(target=do_find, daemon=True)
+            t.start()
+
+    def wakeUpAllSelected(self):
+        """Wake up ALL devices in the table."""
+        if not self.devices:
+            QMessageBox.warning(self, "Lỗi", "Không có thiết bị nào trong danh sách.")
+            return
+        for dev in self.devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, "Waking up...")
+            def do_wake(s=serial):
+                RealPhone.wake_up(s)
+                self.updateDeviceStatus(s, "Đã sáng màn hình")
+            t = threading.Thread(target=do_wake, daemon=True)
+            t.start()
+
+    def bulkTypeSelected(self):
+        """Send generic text to selected devices via AdbIME."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        text, ok = QInputDialog.getText(self, "Nhập văn bản hàng loạt", "Nhập chuỗi / Link (Hỗ trợ tiếng Việt):")
+        if ok and text:
+            for dev in self.selected_devices:
+                serial = dev["serial"]
+                self.updateDeviceStatus(serial, "Đang nhập text...")
+                def do_type(s=serial, txt=text):
+                    RealPhone.send_text_vn(s, txt)
+                    self.updateDeviceStatus(s, "Đã dán Text ✓")
+                t = threading.Thread(target=do_type, daemon=True)
+                t.start()
+
+    def installApkSelected(self):
+        """Select and install an APK to selected devices."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        file_path, _ = QFileDialog.getOpenFileName(self, "Chọn file APK", "", "APK Files (*.apk)")
+        if file_path:
+            for dev in self.selected_devices:
+                serial = dev["serial"]
+                self.updateDeviceStatus(serial, "Đang cài APK...")
+                def do_install(s=serial, path=file_path):
+                    success = RealPhone.install_apk(s, path)
+                    status = "Cài APK thành công ✓" if success else "Cài APK Thất bại!"
+                    self.updateDeviceStatus(s, status)
+                t = threading.Thread(target=do_install, daemon=True)
+                t.start()
+
+    def syncTimezoneSelected(self):
+        """Sync timezone of selected devices based on their current public IP."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, "Sync Timezone...")
+            def do_sync(s=serial):
+                tz = RealPhone.sync_timezone(s)
+                status = f"Timezone: {tz}" if tz else "Đồng bộ Timezone lỗi"
+                self.updateDeviceStatus(s, status)
+            t = threading.Thread(target=do_sync, daemon=True)
+            t.start()
+
+    def grantPermissionsSelected(self):
+        """Grant common permissions to a specific app on selected devices."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        pkg, ok = QInputDialog.getText(self, "Cấp full quyền", "Nhập Package Name:", QLineEdit.Normal, "com.android.chrome")
+        if ok and pkg:
+            for dev in self.selected_devices:
+                serial = dev["serial"]
+                self.updateDeviceStatus(serial, f"Đang cấp quyền {pkg}...")
+                def do_grant(s=serial, p=pkg):
+                    RealPhone.grant_permissions(s, p)
+                    self.updateDeviceStatus(s, "Đã cấp full quyền ✓")
+                t = threading.Thread(target=do_grant, daemon=True)
+                t.start()
+                
+    def clearGoogleServicesSelected(self):
+        """Clear cache and force stop Google Play Services & Vending on selected devices."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, "Đang dọn hệ thống Play...")
+            def do_clear(s=serial):
+                RealPhone.clear_google_services(s)
+                self.updateDeviceStatus(s, "Đã dọn dẹp Google ✓")
+            t = threading.Thread(target=do_clear, daemon=True)
             t.start()
 
     def connectWifiDialog(self):
@@ -461,7 +705,9 @@ class MainApp(QMainWindow):
                         self.tableWidget.item(r, 1).text() == dev["serial"]), None)
             if row is not None:
                 pair = lines[i % len(lines)].strip()
-                self.tableWidget.setItem(row, 4, QTableWidgetItem(pair)) # Dữ liệu is now Col 4
+                item = QTableWidgetItem(pair)
+                item.setTextAlignment(Qt.AlignCenter)
+                self.tableWidget.setItem(row, 5, item) # Dữ liệu is now Col 5
         QMessageBox.information(self, "Thành công", "Đã áp dụng dữ liệu.")
 
     # ─────────────────────────────────────────────────────────────────
@@ -504,7 +750,7 @@ class MainApp(QMainWindow):
             except:
                 tm_loc = tm_isp = 0
 
-            item_data = self.tableWidget.item(row, 4) # Dữ liệu is col 4
+            item_data = self.tableWidget.item(row, 5) # Dữ liệu is col 5
             table_data = item_data.text().strip() if item_data else ""
             if table_data:
                 data_list = [table_data]
@@ -580,25 +826,91 @@ class ButtonPanel(QWidget):
         self.initUI()
 
     def initUI(self):
-        layout = QHBoxLayout()
+        main_layout = QVBoxLayout()
+        main_layout.setSpacing(10)
 
+        grid = QGridLayout()
+        grid.setSpacing(8)
+
+        # ── Row 0 ─────────────────────────────────────────────────
+        self.checkBatteryBtn = QPushButton("Check Pin / Nhiệt")
+        self.checkIpBtn = QPushButton("Check IP")
+        self.wakeAllBtn = QPushButton("Wake All (Bật Sáng)")
+        self.wakeAllBtn.setObjectName("warnBtn")
+        self.installApkBtn = QPushButton("Cài APK")
+
+        grid.addWidget(self.checkBatteryBtn, 0, 0)
+        grid.addWidget(self.checkIpBtn, 0, 1)
+        grid.addWidget(self.wakeAllBtn, 0, 2)
+        grid.addWidget(self.installApkBtn, 0, 3)
+
+        # ── Row 1 ─────────────────────────────────────────────────
+        self.syncTimezoneBtn = QPushButton("Đồng bộ Múi Giờ")
+        self.grantPermsBtn = QPushButton("Cấp Full Quyền")
+        self.killAppsBtn = QPushButton("Kill Apps (Về Home)")
+        self.clearChromeBtn = QPushButton("Xóa Chrome")
+        self.clearChromeBtn.setObjectName("warnBtn")
+
+        grid.addWidget(self.syncTimezoneBtn, 1, 0)
+        grid.addWidget(self.grantPermsBtn, 1, 1)
+        grid.addWidget(self.killAppsBtn, 1, 2)
+        grid.addWidget(self.clearChromeBtn, 1, 3)
+
+        # ── Row 2 ─────────────────────────────────────────────────
+        self.airplaneBtn = QPushButton("Airplane Mode")
+        self.airplaneBtn.setObjectName("warnBtn")
+        self.removeProxyBtn = QPushButton("Xóa Proxy HTTP")
         self.reset3gBtn = QPushButton("Reset 3G")
         self.reset3gBtn.setObjectName("warnBtn")
         self.rebootBtn = QPushButton("Reboot")
         self.rebootBtn.setObjectName("warnBtn")
-        self.startBtn = QPushButton("Bat dau")
-        self.stopBtn = QPushButton("Dung")
-        self.stopBtn.setObjectName("dangerBtn")
 
-        layout.addWidget(self.reset3gBtn)
-        layout.addWidget(self.rebootBtn)
-        layout.addStretch()
-        layout.addWidget(self.startBtn)
-        layout.addWidget(self.stopBtn)
-        self.setLayout(layout)
+        grid.addWidget(self.airplaneBtn, 2, 0)
+        grid.addWidget(self.removeProxyBtn, 2, 1)
+        grid.addWidget(self.reset3gBtn, 2, 2)
+        grid.addWidget(self.rebootBtn, 2, 3)
 
+        for col in range(4):
+            grid.setColumnStretch(col, 1)
+
+        main_layout.addLayout(grid)
+
+        # ── Action Buttons ───────────────────────────────────────
+        exec_layout = QHBoxLayout()
+        exec_layout.addStretch()
+        
+        self.startBtn = QPushButton("Bắt đầu")
+        self.startBtn.setMinimumHeight(40)
+        self.startBtn.setMinimumWidth(160)
+        self.startBtn.setStyleSheet("background-color: #a6e3a1; color: #11111b; font-weight: bold; font-size: 14px; border-radius: 4px;")
+        
+        self.stopBtn = QPushButton("Dừng")
+        self.stopBtn.setMinimumHeight(40)
+        self.stopBtn.setMinimumWidth(160)
+        self.stopBtn.setStyleSheet("background-color: #f38ba8; color: #11111b; font-weight: bold; font-size: 14px; border-radius: 4px;")
+
+        exec_layout.addWidget(self.startBtn)
+        exec_layout.addWidget(self.stopBtn)
+        
+        main_layout.addLayout(exec_layout)
+        self.setLayout(main_layout)
+
+        # ── Connect signals ────────────────────────────────────
+        self.checkBatteryBtn.clicked.connect(self.main_app.checkBatterySelected)
+        self.checkIpBtn.clicked.connect(self.main_app.checkIPSelected)
+        self.wakeAllBtn.clicked.connect(self.main_app.wakeUpAllSelected)
+        self.installApkBtn.clicked.connect(self.main_app.installApkSelected)
+        
+        self.syncTimezoneBtn.clicked.connect(self.main_app.syncTimezoneSelected)
+        self.grantPermsBtn.clicked.connect(self.main_app.grantPermissionsSelected)
+        self.killAppsBtn.clicked.connect(self.main_app.killAppsSelected)
+        self.clearChromeBtn.clicked.connect(self.main_app.clearChromeSelected)
+
+        self.airplaneBtn.clicked.connect(self.main_app.airplaneModeSelected)
+        self.removeProxyBtn.clicked.connect(self.main_app.removeProxySelected)
         self.reset3gBtn.clicked.connect(self.main_app.reset3GSelected)
         self.rebootBtn.clicked.connect(self.main_app.rebootSelected)
+        
         self.startBtn.clicked.connect(self.main_app.startAutomation)
         self.stopBtn.clicked.connect(self.main_app.stopAutomation)
 
@@ -653,6 +965,8 @@ class StyledDialog(QDialog):
                 font-size: 13px;
             }
             QLineEdit:focus, QComboBox:focus { border: 1px solid #89b4fa; }
+            QComboBox::drop-down { border: none; }
+            QComboBox QAbstractItemView { background-color: #1e1e2e; color: #cdd6f4; selection-background-color: #45475a; }
             QPushButton {
                 background-color: #89b4fa;
                 color: #1e1e2e;

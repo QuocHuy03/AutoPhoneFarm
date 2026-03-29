@@ -161,3 +161,142 @@ class RealPhone:
     def disconnect_wifi(ip, port=5555):
         """Disconnect a WiFi ADB device."""
         return ADB.run_global(f"adb disconnect {ip}:{port}")
+
+    # ── Farm Utilities ─────────────────────────
+    @staticmethod
+    def check_ip(serial):
+        """Get the public IP of the device. Handles missing curl by falling back to wget and nc."""
+        # 1. Try curl
+        cmd_curl = "shell curl -s --max-time 5 api.ipify.org"
+        result = ADB.run(serial, cmd_curl, timeout=10)
+        if result and "inaccessible" not in result and "not found" not in result and not result.startswith("ERROR"):
+            return result.strip()
+            
+        # 2. Fallback to wget
+        cmd_wget = "shell wget -qO- api.ipify.org"
+        result2 = ADB.run(serial, cmd_wget, timeout=10)
+        if result2 and "inaccessible" not in result2 and "not found" not in result2 and not result2.startswith("ERROR"):
+            return result2.strip()
+            
+        # 3. Fallback to netcat (raw HTTP request)
+        cmd_nc = "shell \"printf 'GET / HTTP/1.0\\r\\nHost: api.ipify.org\\r\\n\\r\\n' | nc api.ipify.org 80\""
+        result3 = ADB.run(serial, cmd_nc, timeout=10)
+        if result3 and "not found" not in result3 and not result3.startswith("ERROR"):
+            # Extract the last line which usually contains the IP payload from simple HTTP/1.0
+            ip_line = [x.strip() for x in result3.splitlines() if x.strip()][-1]
+            if "." in ip_line:
+                return ip_line
+            
+        return "Lỗi/Không có mạng"
+
+    @staticmethod
+    def screenshot(serial, save_path=None):
+        """Take a screenshot and pull to local. Returns local path."""
+        remote = "/sdcard/screenshot.png"
+        ADB.run(serial, f"shell screencap -p {remote}", timeout=10)
+        if not save_path:
+            save_path = os.path.join(os.getcwd(), f"screenshot_{serial.replace(':', '_')}.png")
+        ADB.run_global(f"adb -s {serial} pull {remote} \"{save_path}\"", timeout=10)
+        ADB.run(serial, f"shell rm {remote}")
+        return save_path
+
+    @staticmethod
+    def get_battery(serial):
+        """Get battery level and temperature."""
+        result = ADB.run(serial, "shell dumpsys battery", timeout=5)
+        try:
+            level = "N/A"
+            temp = "N/A"
+            for line in result.split('\n'):
+                if "level:" in line:
+                    level = line.split(":")[1].strip() + "%"
+                elif "temperature:" in line:
+                    t_val = line.split(":")[1].strip()
+                    temp = str(float(t_val) / 10.0) + "°C"
+            return f"Pin: {level} - Nhiệt: {temp}"
+        except Exception:
+            return "N/A"
+
+    @staticmethod
+    def kill_all_apps(serial):
+        """Kill all running user apps (not system) on the device."""
+        # Force-stop common user-facing apps
+        packages = [
+            "com.android.chrome",
+            "com.android.vending",  # Play Store
+        ]
+        for pkg in packages:
+            ADB.run(serial, f"shell am force-stop {pkg}", timeout=5)
+        # Also kill recents
+        ADB.run(serial, "shell input keyevent KEYCODE_HOME", timeout=5)
+        return True
+
+    @staticmethod
+    def find_phone(serial):
+        """Wake screen, max volume, and play ringtone."""
+        ADB.run(serial, "shell input keyevent KEYCODE_WAKEUP")
+        # Press volume up 15 times to ensure max volume
+        for _ in range(15):
+            ADB.run(serial, "shell input keyevent 24")
+        # Play default ringtone
+        ADB.run(serial, "shell am start -a android.intent.action.VIEW -d file:///system/media/audio/ringtones/Beryllium.ogg -t audio/ogg")
+        return True
+
+    @staticmethod
+    def wake_up(serial):
+        """Wake the device screen."""
+        ADB.run(serial, "shell input keyevent KEYCODE_WAKEUP")
+
+    @staticmethod
+    def install_apk(serial, apk_path):
+        """Install an APK to the device."""
+        # -g grants all permissions during install
+        result = ADB.run_global(f'adb -s {serial} install -g "{apk_path}"')
+        return "Success" in result
+
+    @staticmethod
+    def grant_permissions(serial, package):
+        """Grant all common permissions to a package to avoid popup delays."""
+        perms = [
+            "android.permission.CAMERA",
+            "android.permission.RECORD_AUDIO",
+            "android.permission.ACCESS_FINE_LOCATION",
+            "android.permission.ACCESS_COARSE_LOCATION",
+            "android.permission.READ_EXTERNAL_STORAGE",
+            "android.permission.WRITE_EXTERNAL_STORAGE"
+        ]
+        for p in perms:
+            ADB.run(serial, f"shell pm grant {package} {p}")
+        return True
+
+    @staticmethod
+    def clear_google_services(serial):
+        """Clear cache/data of Google Play Services and Store to reset fingerprinting."""
+        ADB.run(serial, "shell am force-stop com.google.android.gms")
+        ADB.run(serial, "shell am force-stop com.android.vending")
+        ADB.run(serial, "shell pm clear com.google.android.gms")
+        ADB.run(serial, "shell pm clear com.android.vending")
+        return True
+
+    @staticmethod
+    def sync_timezone(serial, ip=None):
+        """Sync Android timezone with the location of the given IP or current public IP."""
+        import requests
+        try:
+            if not ip:
+                ip = RealPhone.check_ip(serial)
+            if not ip or ip == "N/A":
+                return False
+            # Fetch timezone from ip-api
+            res = requests.get(f"http://ip-api.com/json/{ip}?fields=timezone", timeout=5)
+            data = res.json()
+            tz = data.get("timezone", "")
+            if tz:
+                # Set timezone on Android using setprop
+                ADB.run(serial, f"shell setprop persist.sys.timezone {tz}")
+                # Sometimes needs broadcast to update UI immediately
+                ADB.run(serial, f"shell am broadcast -a android.intent.action.TIMEZONE_CHANGED --es time-zone {tz}")
+                return tz
+        except Exception as e:
+            print(f"[{serial}] Sync Timezone Error: {e}")
+        return False

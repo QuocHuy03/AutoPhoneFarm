@@ -4,6 +4,7 @@ from PyQt5.QtCore import pyqtSignal, QObject
 from utils.cb_helper import RealPhone
 from app.automation.chrome_search import run_chrome_search
 from utils.api_helper import TMProxy
+from app.automation.anti_detect import randomize_data_order, inter_task_delay, random_sleep
 
 
 class Worker(QObject):
@@ -55,11 +56,21 @@ class Worker(QObject):
 
             tm_proxy_api = TMProxy(self.tmproxy_key) if self.use_tmproxy else None
 
-            for index, data_item in enumerate(self.data_list):
+            for rep in range(self.repeat_count):
                 if not self._is_running:
                     break
 
-                progress = f"[{index+1}/{len(self.data_list)}]"
+                self._emit(f"--- Vòng lặp {rep+1}/{self.repeat_count} ---")
+                
+                # Xáo trộn thứ tự data_list (anti-detect)
+                working_data = randomize_data_order(self.data_list)
+                print(f"[{self.serial}][ANTI] Vòng {rep+1} - Data randomized: {len(working_data)} items")
+
+                for index, data_item in enumerate(working_data):
+                    if not self._is_running:
+                        break
+
+                    progress = f"[Vòng {rep+1}][{index+1}/{len(working_data)}]"
 
                 if "|" in data_item:
                     keyword, target_domain = data_item.split("|", 1)
@@ -78,10 +89,10 @@ class Worker(QObject):
                     if new_proxy:
                         self._emit(f"{progress} New IP: {new_proxy}")
                         RealPhone.change_proxy(self.serial, new_proxy)
-                        time.sleep(3)
+                        random_sleep(2, 4)
                     else:
                         self._emit(f"{progress} Proxy Fail → Old IP")
-                        time.sleep(3)
+                        random_sleep(2, 4)
 
                 elif self.reset_3g:
                     # Reset mobile data để đổi IP
@@ -99,6 +110,10 @@ class Worker(QObject):
                         else:
                             RealPhone.remove_proxy(self.serial)
                         time.sleep(2)
+
+                # ── Delay giữa các task (anti-detect) ───────────
+                if index > 0:
+                    inter_task_delay(serial=self.serial)
 
                 # ── Run automation ─────────────────────────────
                 try:
