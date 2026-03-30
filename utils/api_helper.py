@@ -1,6 +1,7 @@
 import requests
 import time
 import json
+import re
 
 class TMProxy:
     def __init__(self, api_key):
@@ -10,8 +11,8 @@ class TMProxy:
     def get_new_proxy(self, status_signal=None, emulator_name="", id_location=0, id_isp=0):
         """
         Get a new proxy from TMProxy.
-        If rate limited (code 5), waits and retries until success.
-        Returns ip:port string on success, or None on other failures.
+        Xử lý đúng `next_request`: nếu > 0, đếm ngược rồi retry.
+        Trả về chuỗi 'host:port' (https proxy) khi thành công, None nếu lỗi.
         """
         url = f"{self.base_url}/get-new-proxy"
         payload = {
@@ -28,59 +29,75 @@ class TMProxy:
             try:
                 if status_signal:
                     status_signal.emit(emulator_name, "TMProxy: Requesting...")
-                
-                response = requests.post(url, headers=headers, json=payload, timeout=10)
+
+                response = requests.post(url, headers=headers, json=payload, timeout=15)
                 data = response.json()
-                
-                if data['code'] == 0:
-                    # Success
-                    proxy_data = data['data']
-                    https_proxy = proxy_data.get('https')
+                code = data.get('code', -1)
+
+                # ── Thành công ────────────────────────────────────────
+                if code == 0:
+                    proxy_data = data.get('data', {})
+                    next_req = proxy_data.get('next_request', 0)
+
+                    # next_request > 0 → proxy cũ vẫn còn thời gian, phải đợi
+                    if next_req and int(next_req) > 0:
+                        wait_time = int(next_req)
+                        print(f"[{emulator_name}] TMProxy: next_request={wait_time}s, waiting...")
+                        self._countdown(status_signal, emulator_name, wait_time, prefix="TMProxy Đợi")
+                        # Retry sau khi hết thời gian
+                        continue
+
+                    # Lấy proxy string từ field 'https'
+                    https_proxy = proxy_data.get('https', '')
+                    public_ip   = proxy_data.get('public_ip', '')
+                    isp_name    = proxy_data.get('isp_name', '')
+                    location    = proxy_data.get('location_name', '')
+
                     if not https_proxy:
-                        https_proxy = f"{proxy_data['public_ip']}:{proxy_data['https']}" if ':' not in proxy_data.get('https', '') else proxy_data['https']
-                    
-                    if status_signal:
-                        status_signal.emit(emulator_name, f"TMProxy: OK ({https_proxy})")
-                    return https_proxy
-                
-                elif data['code'] == 5:
-                    # Rate limit -> Wait and Retry
-                    msg = data.get('message', '')
-                    # Try to parse seconds for cleaner display
-                    import re
-                    wait_time = 60 # Default
-                    match = re.search(r'(\d+)', msg)
-                    if match:
-                        wait_time = int(match.group(1))
-                    
-                    # Log to terminal/debug
-                    print(f"[{emulator_name}] TMProxy rate limit. Waiting {wait_time}s...")
-                    
-                    # Progress loop for UI status
-                    for remaining in range(wait_time, 0, -1):
                         if status_signal:
-                            status_signal.emit(emulator_name, f"TMProxy Wait {remaining}s...")
-                        time.sleep(1)
-                    
-                    # Extra 1s buffer
+                            status_signal.emit(emulator_name, "TMProxy: Thiếu field https")
+                        return None
+
+                    print(f"[{emulator_name}] TMProxy OK → IP: {public_ip} | ISP: {isp_name} | {location}")
                     if status_signal:
-                        status_signal.emit(emulator_name, "TMProxy Retrying...")
-                    time.sleep(1)
-                    continue # Retry the request
-                
+                        status_signal.emit(emulator_name, f"IP mới: {public_ip}")
+                    return https_proxy
+
+                # ── Rate-limit (code 5) hoặc next_request trong message ──
+                elif code == 5:
+                    msg = data.get('message', '')
+                    wait_time = 60  # mặc định
+                    m = re.search(r'(\d+)', msg)
+                    if m:
+                        wait_time = int(m.group(1))
+                    print(f"[{emulator_name}] TMProxy rate-limit. Đợi {wait_time}s... msg: {msg}")
+                    self._countdown(status_signal, emulator_name, wait_time, prefix="TMProxy Đợi")
+                    continue  # Retry
+
+                # ── Lỗi khác (key sai, hết gói...) ──────────────────────
                 else:
-                    # Other error (e.g., invalid key)
                     err_msg = data.get('message', 'Unknown Error')
+                    print(f"[{emulator_name}] TMProxy Err code={code}: {err_msg}")
                     if status_signal:
-                        status_signal.emit(emulator_name, f"TMProxy Err: {err_msg}")
+                        status_signal.emit(emulator_name, f"TMProxy Err: {err_msg[:30]}")
                     return None
 
             except Exception as e:
+                print(f"[{emulator_name}] TMProxy exception: {e}")
                 if status_signal:
-                    status_signal.emit(emulator_name, f"TMProxy Net Err: {str(e)[:20]}")
-                # Don't loop infinitely on general exceptions (like connection refused)
-                # Just return None so the automation can continue or fail gracefully
+                    status_signal.emit(emulator_name, f"TMProxy NetErr: {str(e)[:25]}")
                 return None
+
+    @staticmethod
+    def _countdown(status_signal, emulator_name, seconds, prefix="Đợi"):
+        """Đếm ngược `seconds` giây, hiển thị lên UI mỗi giây."""
+        for remaining in range(int(seconds), 0, -1):
+            if status_signal:
+                status_signal.emit(emulator_name, f"{prefix} {remaining}s...")
+            time.sleep(1)
+        if status_signal:
+            status_signal.emit(emulator_name, "TMProxy Retrying...")
+        time.sleep(1)  # buffer nhỏ
 
     @staticmethod
     def get_locations():

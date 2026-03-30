@@ -8,7 +8,7 @@ from PyQt5.QtWidgets import (
     QGroupBox, QFormLayout, QDialog, QDialogButtonBox, QInputDialog, QFileDialog,
     QGridLayout
 )
-from PyQt5.QtCore import Qt, QThread
+from PyQt5.QtCore import Qt, QThread, pyqtSignal
 from PyQt5.QtGui import QFont
 from utils.cb_helper import RealPhone, ADB
 from app.worker import Worker
@@ -18,6 +18,7 @@ import os
 
 
 class MainApp(QMainWindow):
+    proxy_cell_update = pyqtSignal(str, str)  # (serial, ip) – thread-safe UI update
     def __init__(self):
         super().__init__()
         self.config_file = "config.json"
@@ -28,6 +29,7 @@ class MainApp(QMainWindow):
         self.loadConfig()
         self.applyStyles()
         self.initUI()
+        self.proxy_cell_update.connect(self._updateProxyCell)
 
     # ─────────────────────────────────────────────────────────────────
     #  STYLES
@@ -453,16 +455,22 @@ class MainApp(QMainWindow):
             def do_check(s=serial):
                 ip = RealPhone.check_ip(s)
                 self.updateDeviceStatus(s, f"IP: {ip}")
-                # Also update proxy column (4) with current IP
-                for row, d in enumerate(self.devices):
-                    if d["serial"] == s:
-                        item = self.tableWidget.item(row, 4)
-                        if item:
-                            item.setText(ip)
-                            item.setTextAlignment(Qt.AlignCenter)
-                        break
+                # Emit signal → _updateProxyCell chạy trên main thread (thread-safe)
+                self.proxy_cell_update.emit(s, ip)
             t = threading.Thread(target=do_check, daemon=True)
             t.start()
+
+
+    def _updateProxyCell(self, serial: str, ip: str):
+        """Cập nhật cột Proxy/IP (col 4) trên main thread – thread-safe."""
+        for row, d in enumerate(self.devices):
+            if d["serial"] == serial:
+                item = self.tableWidget.item(row, 4)
+                if item:
+                    item.setText(ip)
+                    item.setTextAlignment(Qt.AlignCenter)
+                break
+
             
     def checkBatterySelected(self):
         """Check battery level and temperature of selected devices."""
@@ -788,11 +796,19 @@ class MainApp(QMainWindow):
             worker.moveToThread(thread)
             self.active_threads[serial] = (thread, worker)
 
+            def make_finished_handler(s, t, w):
+                def on_finished():
+                    try:
+                        t.quit()
+                        t.wait(3000)
+                    except Exception:
+                        pass
+                    self.active_threads.pop(s, None)
+                    self.updateDeviceStatus(s, "Đã dừng")
+                return on_finished
+
             thread.started.connect(worker.run)
-            worker.finished.connect(thread.quit)
-            worker.finished.connect(worker.deleteLater)
-            thread.finished.connect(thread.deleteLater)
-            thread.finished.connect(lambda s=serial: self.active_threads.pop(s, None))
+            worker.finished.connect(make_finished_handler(serial, thread, worker))
             worker.status_update.connect(self.updateDeviceStatus)
 
             thread.start()
@@ -808,10 +824,14 @@ class MainApp(QMainWindow):
             if serial in self.active_threads:
                 entry = self.active_threads[serial]
                 if isinstance(entry, tuple):
-                    _, worker = entry
-                    worker.stop()
-                    self.updateDeviceStatus(serial, "Đang dừng...")
-                    count += 1
+                    thread, worker = entry
+                    if thread.isRunning():
+                        worker.stop()
+                        self.updateDeviceStatus(serial, "Đang dừng...")
+                        count += 1
+                    else:
+                        # Thread đã dừng nhưng chưa được cleanup
+                        self.active_threads.pop(serial, None)
         if count == 0:
             QMessageBox.information(self, "Thông báo", "Không có tiến trình nào đang chạy.")
 

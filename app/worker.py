@@ -2,7 +2,7 @@ import time
 import uiautomator2 as u2
 from PyQt5.QtCore import pyqtSignal, QObject
 from utils.cb_helper import RealPhone
-from app.automation.chrome_search import run_chrome_search
+from app.automation.chrome_search import run_chrome_search, verify_ip_in_chrome
 from utils.api_helper import TMProxy
 from app.automation.anti_detect import randomize_data_order, inter_task_delay, random_sleep
 
@@ -61,7 +61,7 @@ class Worker(QObject):
                     break
 
                 self._emit(f"--- Vòng lặp {rep+1}/{self.repeat_count} ---")
-                
+
                 # Xáo trộn thứ tự data_list (anti-detect)
                 working_data = randomize_data_order(self.data_list)
                 print(f"[{self.serial}][ANTI] Vòng {rep+1} - Data randomized: {len(working_data)} items")
@@ -72,59 +72,66 @@ class Worker(QObject):
 
                     progress = f"[Vòng {rep+1}][{index+1}/{len(working_data)}]"
 
-                if "|" in data_item:
-                    keyword, target_domain = data_item.split("|", 1)
-                else:
-                    keyword, target_domain = "diệt mối", data_item or None
-
-                # ── IP Rotation ────────────────────────────────
-                if self.use_tmproxy and self.tmproxy_key:
-                    d.app_stop("com.android.chrome")
-                    self._emit(f"{progress} Rotating IP...")
-
-                    new_proxy = tm_proxy_api.get_new_proxy(
-                        self.status_update, self.serial,
-                        self.tm_location, self.tm_isp
-                    )
-                    if new_proxy:
-                        self._emit(f"{progress} New IP: {new_proxy}")
-                        RealPhone.change_proxy(self.serial, new_proxy)
-                        random_sleep(2, 4)
+                    if "|" in data_item:
+                        keyword, target_domain = data_item.split("|", 1)
                     else:
-                        self._emit(f"{progress} Proxy Fail → Old IP")
-                        random_sleep(2, 4)
+                        keyword, target_domain = "diệt mối", data_item or None
 
-                elif self.reset_3g:
-                    # Reset mobile data để đổi IP
-                    d.app_stop("com.android.chrome")
-                    self._emit(f"{progress} Resetting 3G...")
-                    RealPhone.reset_3g(self.serial, self.reset_3g_wait)
-                    self._emit(f"{progress} 3G Reconnected")
+                    # ── IP Rotation ────────────────────────────────
+                    if self.use_tmproxy and self.tmproxy_key:
+                        d.app_stop("com.android.chrome")
+                        self._emit(f"{progress} Rotating IP...")
 
-                else:
-                    # Static proxy (set once)
-                    if index == 0:
-                        if self.proxy:
-                            self._emit(f"Setting Proxy: {self.proxy}")
-                            RealPhone.change_proxy(self.serial, self.proxy)
+                        new_proxy = tm_proxy_api.get_new_proxy(
+                            self.status_update, self.serial,
+                            self.tm_location, self.tm_isp
+                        )
+                        if new_proxy:
+                            self._emit(f"{progress} Setting proxy: {new_proxy}")
+                            RealPhone.change_proxy(self.serial, new_proxy)
+                            random_sleep(2, 4)
+
+                            # ── Verify IP qua Chrome (ip.me) ──────
+                            verify_ip_in_chrome(
+                                d, self.status_update, self.serial,
+                                expected_proxy_ip=new_proxy
+                            )
+                            random_sleep(1, 2)
                         else:
-                            RealPhone.remove_proxy(self.serial)
-                        time.sleep(2)
+                            self._emit(f"{progress} Proxy Fail → Old IP")
+                            random_sleep(2, 4)
 
-                # ── Delay giữa các task (anti-detect) ───────────
-                if index > 0:
-                    inter_task_delay(serial=self.serial)
+                    elif self.reset_3g:
+                        # Reset mobile data để đổi IP
+                        d.app_stop("com.android.chrome")
+                        self._emit(f"{progress} Resetting 3G...")
+                        RealPhone.reset_3g(self.serial, self.reset_3g_wait)
+                        self._emit(f"{progress} 3G Reconnected")
 
-                # ── Run automation ─────────────────────────────
-                try:
-                    run_chrome_search(
-                        d, target_domain, self.serial,
-                        self.status_update, self.stay_time,
-                        keyword, self.xpath_timeout,
-                        stop_check=lambda: not self._is_running
-                    )
-                except Exception as task_error:
-                    self._emit(f"Task Err: {str(task_error)[:20]}")
+                    else:
+                        # Static proxy (set once)
+                        if index == 0:
+                            if self.proxy:
+                                self._emit(f"Setting Proxy: {self.proxy}")
+                                RealPhone.change_proxy(self.serial, self.proxy)
+                            else:
+                                RealPhone.remove_proxy(self.serial)
+                            time.sleep(2)
+
+                    # ── Delay giữa các task (anti-detect) ───────────
+                    if index > 0:
+                        inter_task_delay(serial=self.serial)
+
+                    # ── Run automation ─────────────────────────────
+                    try:
+                        run_chrome_search(
+                            d, target_domain, self.serial,
+                            self.status_update, self.stay_time,
+                            keyword, self.xpath_timeout,
+                            stop_check=lambda: not self._is_running
+                        )
+                    except Exception as task_error:
+                        self._emit(f"Task Err: {str(task_error)[:20]}")
 
             self._emit("Completed All")
 

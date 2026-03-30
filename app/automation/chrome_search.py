@@ -26,6 +26,86 @@ def _wait(d, selector, timeout=8, by="resource-id"):
 
 
 # ─────────────────────────────────────────────────────────────────
+#  VERIFY IP  –  mở Chrome → ip.me → xác nhận IP đã đổi đúng
+# ─────────────────────────────────────────────────────────────────
+def verify_ip_in_chrome(d, status_signal, emulator_name, expected_proxy_ip=None):
+    """
+    Mở Chrome → truy cập ip.me → đọc IP đang hiển thị.
+    Sau đó nhấn Back về, Chrome sẵn sàng cho automation kế tiếp.
+
+    :param expected_proxy_ip: IP mong muốn (chuỗi), dùng để log so sánh.
+    :return: IP string nếu đọc được, None nếu không.
+    """
+    from app.automation.anti_detect import random_sleep
+    app_pkg = "com.android.chrome"
+
+    try:
+        status_signal.emit(emulator_name, "Verify IP...")
+        print(f"[{emulator_name}] Verifying IP via ip.me...")
+
+        # Mở Chrome + điều hướng thẳng đến ip.me
+        d.app_stop(app_pkg)
+        random_sleep(0.5, 1.0)
+        d.app_start(app_pkg, use_monkey=False)
+        random_sleep(2.5, 4.0)
+
+        # Tìm URL bar và nhập ip.me
+        url_bar = _wait(d, RID_URLBAR, timeout=8)
+        if not url_bar:
+            url_bar = _wait(d, RID_SEARCHBOX, timeout=5)
+        if not url_bar:
+            print(f"[{emulator_name}] Verify IP: URL bar not found")
+            return None
+
+        url_bar.click()
+        random_sleep(0.3, 0.6)
+        d.clear_text()
+        random_sleep(0.2, 0.4)
+        d.send_keys("https://ip.me", clear=True)
+        random_sleep(0.3, 0.5)
+        d.press("enter")
+        random_sleep(4, 7)  # Chờ trang ip.me load
+
+        # Đọc IP từ trang (ip.me hiển thị IP lớn ở giữa màn hình)
+        detected_ip = None
+
+        # Cách 1: tìm text khớp format địa chỉ IP
+        import re
+        ip_pattern = re.compile(r'\b(\d{1,3}(?:\.\d{1,3}){3})\b')
+
+        try:
+            page_source = d.dump_hierarchy()
+            matches = ip_pattern.findall(page_source)
+            if matches:
+                # IP đầu tiên thường là IP chính hiển thị
+                detected_ip = matches[0]
+        except Exception as e:
+            print(f"[{emulator_name}] Verify IP dump error: {e}")
+
+        if detected_ip:
+            match_str = ""
+            if expected_proxy_ip:
+                # So sánh phần host của proxy (bỏ port)
+                expected_host = expected_proxy_ip.split(":")[0]
+                if detected_ip == expected_host:
+                    match_str = " ✓ MATCH"
+                else:
+                    match_str = f" ✗ MISMATCH (expected {expected_host})"
+            print(f"[{emulator_name}] IP.ME → {detected_ip}{match_str}")
+            status_signal.emit(emulator_name, f"IP: {detected_ip}{match_str}")
+        else:
+            print(f"[{emulator_name}] Verify IP: không đọc được IP từ trang")
+            status_signal.emit(emulator_name, "Verify IP: N/A")
+
+        random_sleep(1.5, 3.0)
+        return detected_ip
+
+    except Exception as e:
+        print(f"[{emulator_name}] verify_ip_in_chrome error: {e}")
+        return None
+
+
+# ─────────────────────────────────────────────────────────────────
 #  TEXT VARIANTS – tiếng Việt & tiếng Anh
 # ─────────────────────────────────────────────────────────────────
 ADS_LABELS = [
