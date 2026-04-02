@@ -401,18 +401,21 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
 
                 needs_setup = False
 
-            # ── FIND DOMAIN IN ADS ───────────────────────────────────
+            # ── FIND & CLICK ALL ADS (scroll → click → stay → back → repeat) ──
             progress = f"[{current_success+1}/{target_success}]"
             if target_domain:
                 status_signal.emit(emulator_name, f"{progress} Finding: {target_domain}")
                 print(f"\n=======================================================")
                 print(f"[{emulator_name}] >>> MỤC TIÊU CẦN Click: '{target_domain}'")
                 print(f"=======================================================\n")
-                found = False
 
                 seen_ads = set()
+                ads_clicked = 0        # số quảng cáo đã click trong lần search này
+                max_scrolls  = 6      # giới hạn scroll tối đa để tránh vòng lặp vô hạn
+                scroll_count = 0
+                any_found    = False   # có click ít nhất 1 ad không
 
-                for i in range(20):
+                while scroll_count < max_scrolls:
                     if stop_check and stop_check():
                         return
 
@@ -423,66 +426,74 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
                             val = ad.info.get("contentDescription", "") or ad.info.get("text", "")
                             if val and len(val) > 4 and val not in seen_ads:
                                 seen_ads.add(val)
-                                # Lấy 80 kí tự đầu cho gọn log
                                 print(f"[{emulator_name}] SEEN AD: {val[:80].strip()}...")
                     except Exception:
                         pass
-                    # ----------------------------------------------------
 
                     el = _find_domain_in_ads(d, target_domain)
                     if el:
-                        # Trích xuất dữ liệu log
+                        # Log ad info
                         try:
                             info = el.info
                             text_val = info.get("text", "")
                             desc_val = info.get("contentDescription", "")
-                            print(f"[{emulator_name}] FOUND AD DATA -> text: '{text_val}' | desc: '{desc_val}'")
+                            print(f"[{emulator_name}] FOUND AD #{ads_clicked+1} -> text: '{text_val}' | desc: '{desc_val}'")
                         except Exception as e:
                             print(f"[{emulator_name}] Could not read ad data: {e}")
 
-                        status_signal.emit(emulator_name, f"{progress} Found! Clicking...")
-                        # Delay ngẫu nhiên trước khi click (người thật không click ngay lập tức)
+                        status_signal.emit(emulator_name, f"{progress} Clicking ad #{ads_clicked+1}...")
                         random_sleep(0.5, 2.0)
+
+                        clicked = False
                         try:
                             bounds = el.info.get("bounds")
                             if bounds:
-                                # Click lệch tâm ngẫu nhiên (anti-detect)
                                 jitter_click(d, bounds, serial=emulator_name)
                             elif hasattr(el, 'click'):
                                 el.click()
                             else:
                                 d(text=el.info.get('text', '')).click()
-                            
-                            found = True
-                            break
+                            clicked = True
                         except Exception as ce:
-                            print(f"Click err: {ce}")
-                            found = False
-                            break
+                            print(f"[{emulator_name}] Click err: {ce}")
 
-                    # Cuộn ngẫu nhiên (anti-detect)
+                        if clicked:
+                            any_found = True
+                            ads_clicked += 1
+                            # ── Ở lại trang theo stay_time ──────────────────
+                            actual_stay = stay_time + random.randint(-5, 10)
+                            actual_stay = max(stay_time, actual_stay)  # tối thiểu đúng stay_time
+                            status_signal.emit(emulator_name, f"{progress} Ad #{ads_clicked} - Stay {actual_stay}s...")
+                            simulate_reading(d, actual_stay, stop_check, serial=emulator_name)
+
+                            if stop_check and stop_check():
+                                return
+
+                            # ── Back về trang kết quả ────────────────────────
+                            status_signal.emit(emulator_name, f"{progress} Back → tìm ad tiếp...")
+                            try:
+                                d.press("back")
+                                random_sleep(2.0, 3.5)  # chờ trang kết quả load lại
+                            except Exception:
+                                pass
+                            # Không tăng scroll_count sau khi back (tiếp tục từ vị trí cũ)
+                            continue
+
+                    # Không thấy ad ở vị trí hiện tại → scroll xuống tìm tiếp
                     human_scroll(d, direction="down")
-                    random_sleep(0.8, 1.5)  # Đợi tải content
+                    random_sleep(0.8, 1.5)
+                    scroll_count += 1
 
-
-                if found:
-                    # Mô phỏng đọc trang với hành vi thực (anti-detect)
-                    actual_stay = stay_time + random.randint(-10, 15)  # ±randomize stay time
-                    actual_stay = max(20, actual_stay)  # tối thiểu 20s
-                    status_signal.emit(emulator_name, f"{progress} Reading {actual_stay}s...")
-                    simulate_reading(d, actual_stay, stop_check, serial=emulator_name)
-
+                # Kết thúc vòng lặp
+                if any_found:
                     current_success += 1
-                    status_signal.emit(emulator_name, f"Done {current_success}/{target_success}")
-                    needs_setup = True  # Restart cho lần tiếp theo
-
+                    status_signal.emit(emulator_name, f"Done {current_success}/{target_success} ({ads_clicked} ads clicked)")
+                    needs_setup = True  # Restart search cho lần tiếp theo
                 else:
-                    status_signal.emit(emulator_name, f"{progress} Not found → Retry...")
+                    status_signal.emit(emulator_name, f"{progress} No ads found → Retry...")
                     needs_setup = True
                     random_sleep(2, 5)
-            else:
-                # Không có target domain → đếm là xong
-                current_success = target_success
+
 
         except Exception as e:
             status_signal.emit(emulator_name, f"Err: {str(e)[:20]}")
