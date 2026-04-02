@@ -49,21 +49,66 @@ def verify_ip_in_chrome(d, status_signal, emulator_name, expected_proxy_ip=None)
         d.app_start(app_pkg, use_monkey=False)
         random_sleep(2.5, 4.0)
 
-        # Tìm URL bar và nhập ip.me
-        url_bar = _wait(d, RID_URLBAR, timeout=8)
-        if not url_bar:
-            url_bar = _wait(d, RID_SEARCHBOX, timeout=5)
-        if not url_bar:
-            print(f"[{emulator_name}] Verify IP: URL bar not found")
-            return None
+        # Bỏ qua màn hình đăng nhập / ack nếu có
+        try:
+            if _wait(d, RID_DISMISS, timeout=2):
+                d(resourceId=RID_DISMISS).click_exists(timeout=1)
+                random_sleep(0.3, 0.6)
+            if _wait(d, RID_ACK, timeout=1.5):
+                d(resourceId=RID_ACK).click_exists(timeout=1)
+                random_sleep(0.3, 0.6)
+        except Exception:
+            pass
 
-        url_bar.click()
-        random_sleep(0.3, 0.6)
-        d.clear_text()
-        random_sleep(0.2, 0.4)
-        d.send_keys("https://ip.me", clear=True)
-        random_sleep(0.3, 0.5)
-        d.press("enter")
+        # Tìm URL bar và nhập ip.me
+        url_bar = _wait(d, RID_URLBAR, timeout=6)
+        if not url_bar:
+            url_bar = _wait(d, RID_SEARCHBOX, timeout=4)
+        if not url_bar:
+            # Thử text/description fallback (đa ngôn ngữ)
+            try:
+                url_bar = d(descriptionContains="search or type")
+                url_bar = url_bar if url_bar.exists else None
+            except Exception:
+                url_bar = None
+        if not url_bar:
+            try:
+                w, h = d.window_size()
+                # Tap thanh địa chỉ ở gần cạnh trên cùng
+                d.click(w // 2, int(h * 0.08))
+                random_sleep(0.4, 0.7)
+                url_bar = _wait(d, RID_URLBAR, timeout=3) or _wait(d, RID_SEARCHBOX, timeout=3)
+            except Exception:
+                pass
+        if not url_bar:
+            # Fallback: mở trực tiếp ip.me bằng intent, bỏ qua nhập tay
+            try:
+                d.shell(f"am start -a android.intent.action.VIEW -d https://ip.me {app_pkg}")
+                random_sleep(3, 5)
+            except Exception as e:
+                print(f"[{emulator_name}] Intent open ip.me failed: {e}")
+            # Sau intent, thử lại tìm URL bar (để biết trang đã mở chưa); không cần nhập
+            url_bar = _wait(d, RID_URLBAR, timeout=3) or _wait(d, RID_SEARCHBOX, timeout=3)
+            if not url_bar:
+                print(f"[{emulator_name}] Verify IP: URL bar not found")
+                status_signal.emit(emulator_name, "Verify IP: URL bar missing")
+                return None
+
+        # Nếu đã mở bằng intent thì có thể trang đã load; chỉ nhập khi chưa nhập gì
+        try:
+            current_text = d(resourceId=RID_URLBAR).get_text() if url_bar else ""
+        except Exception:
+            current_text = ""
+
+        if "ip.me" not in (current_text or "").lower():
+            url_bar.click()
+            random_sleep(0.3, 0.6)
+            d.clear_text()
+            random_sleep(0.2, 0.4)
+            d.send_keys("https://ip.me", clear=True)
+            random_sleep(0.3, 0.5)
+            d.press("enter")
+
         random_sleep(4, 7)  # Chờ trang ip.me load
 
         # Đọc IP từ trang (ip.me hiển thị IP lớn ở giữa màn hình)
@@ -98,6 +143,12 @@ def verify_ip_in_chrome(d, status_signal, emulator_name, expected_proxy_ip=None)
             status_signal.emit(emulator_name, "Verify IP: N/A")
 
         random_sleep(1.5, 3.0)
+        # Quay lại để sẵn sàng nhập keyword tiếp theo
+        try:
+            d.press("back")
+            random_sleep(0.4, 0.8)
+        except Exception:
+            pass
         return detected_ip
 
     except Exception as e:
@@ -315,39 +366,21 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
                 except Exception:
                     pass
 
-                # ── ORGANIC WARMUP: tìm kiếm ngẫu nhiên trước keyword chính ──
-                organic_warmup(d, status_signal, emulator_name, stop_check)
-
-                # 5. Click search box → nhập keyword → Enter
-                status_signal.emit(emulator_name, f"{progress} Searching: {keyword}")
-                el_search = _wait(d, RID_SEARCHBOX, timeout=xpath_timeout)
-                if not el_search:
-                    for rid in [RID_URLBAR, "com.android.chrome:id/url_bar"]:
-                        el_search = _wait(d, rid, timeout=5)
-                        if el_search:
-                            break
-                if not el_search:
-                    for hint in ["Search or type URL", "Tìm kiếm hoặc nhập URL"]:
-                        try:
-                            el = d(text=hint)
-                            if el.exists:
-                                el_search = el
-                                break
-                        except Exception:
-                            pass
-                if not el_search:
-                    status_signal.emit(emulator_name, "Search box not found, retry...")
-                    needs_setup = True
-                    time.sleep(2)
-                    continue
-
-                el_search.click()
-                random_sleep(0.4, 0.8)
-                # Gõ keyword kiểu người thật (từng ký tự)
-                human_type(d, keyword, serial=emulator_name)
-                random_sleep(0.3, 0.7)
-                d.press("enter")
-                random_sleep(4, 7)  # Chờ kết quả tải (ngẫu nhiên)
+                # ── BIẾN THỂ MỚI: Mở thẳng link tìm kiếm, KHÔNG CẦN TỰ GÕ SEARCH ──
+                status_signal.emit(emulator_name, f"{progress} Loading Search...")
+                import urllib.parse
+                if keyword.startswith("http"):
+                    search_url = keyword
+                else:
+                    encoded_kw = urllib.parse.quote(keyword)
+                    search_url = f"https://www.google.com/search?q={encoded_kw}"
+                
+                try:
+                    d.shell(f"am start -a android.intent.action.VIEW -d \"{search_url}\" {app_pkg}")
+                except Exception as e:
+                    print(f"[{emulator_name}] Intent open failed: {e}")
+                
+                random_sleep(5, 8)  # Chờ kết quả tải
 
                 # 6. Xác nhận có quảng cáo không (Chờ tối đa 10s cho web tải)
                 status_signal.emit(emulator_name, f"{progress} Waiting for results...")

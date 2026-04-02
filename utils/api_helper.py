@@ -11,7 +11,8 @@ class TMProxy:
     def get_new_proxy(self, status_signal=None, emulator_name="", id_location=0, id_isp=0):
         """
         Get a new proxy from TMProxy.
-        Xử lý đúng `next_request`: nếu > 0, đếm ngược rồi retry.
+        Nếu server yêu cầu chờ (next_request>0), thử lấy lại proxy hiện có
+        qua endpoint get-current-proxy để dùng ngay; nếu không có thì mới đợi.
         Trả về chuỗi 'host:port' (https proxy) khi thành công, None nếu lỗi.
         """
         url = f"{self.base_url}/get-new-proxy"
@@ -39,12 +40,16 @@ class TMProxy:
                     proxy_data = data.get('data', {})
                     next_req = proxy_data.get('next_request', 0)
 
-                    # next_request > 0 → proxy cũ vẫn còn thời gian, phải đợi
+                    # next_request > 0 → proxy cũ vẫn còn; lấy proxy hiện tại để dùng ngay
                     if next_req and int(next_req) > 0:
+                        existing = self.get_current_proxy(status_signal, emulator_name)
+                        if existing:
+                            return existing
+
+                        # fallback: không lấy được proxy cũ thì mới chờ
                         wait_time = int(next_req)
                         print(f"[{emulator_name}] TMProxy: next_request={wait_time}s, waiting...")
                         self._countdown(status_signal, emulator_name, wait_time, prefix="TMProxy Đợi")
-                        # Retry sau khi hết thời gian
                         continue
 
                     # Lấy proxy string từ field 'https'
@@ -87,6 +92,43 @@ class TMProxy:
                 if status_signal:
                     status_signal.emit(emulator_name, f"TMProxy NetErr: {str(e)[:25]}")
                 return None
+
+    def get_current_proxy(self, status_signal=None, emulator_name=""):
+        """Lấy proxy hiện đang hoạt động (không tạo mới)."""
+        url = f"{self.base_url}/get-current-proxy"
+        payload = {"api_key": self.api_key}
+        headers = {
+            'accept': 'application/json',
+            'Content-Type': 'application/json'
+        }
+        try:
+            if status_signal:
+                status_signal.emit(emulator_name, "TMProxy: Lấy proxy hiện tại...")
+
+            res = requests.post(url, headers=headers, json=payload, timeout=10)
+            data = res.json()
+            if data.get('code') != 0:
+                if status_signal:
+                    status_signal.emit(emulator_name, f"TMProxy Err: {data.get('message','?')[:30]}")
+                return None
+
+            proxy_data = data.get('data', {})
+            https_proxy = proxy_data.get('https', '')
+            public_ip   = proxy_data.get('public_ip', '')
+            next_req    = proxy_data.get('next_request', 0)
+
+            if not https_proxy:
+                return None
+
+            print(f"[{emulator_name}] TMProxy dùng proxy cũ → IP: {public_ip} | còn {next_req}s tới request mới")
+            if status_signal:
+                status_signal.emit(emulator_name, f"IP cũ: {public_ip} ({next_req}s)")
+            return https_proxy
+        except Exception as e:
+            print(f"[{emulator_name}] TMProxy get-current exception: {e}")
+            if status_signal:
+                status_signal.emit(emulator_name, f"TMProxy NetErr: {str(e)[:25]}")
+            return None
 
     @staticmethod
     def _countdown(status_signal, emulator_name, seconds, prefix="Đợi"):

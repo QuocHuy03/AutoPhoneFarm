@@ -62,9 +62,51 @@ class Worker(QObject):
 
                 self._emit(f"--- Vòng lặp {rep+1}/{self.repeat_count} ---")
 
-                # Xáo trộn thứ tự data_list (anti-detect)
-                working_data = randomize_data_order(self.data_list)
-                print(f"[{self.serial}][ANTI] Vòng {rep+1} - Data randomized: {len(working_data)} items")
+                # Sử dụng dữ liệu theo đúng thứ tự (không xáo trộn)
+                working_data = self.data_list.copy()
+                print(f"[{self.serial}] Vòng {rep+1} - Data: {len(working_data)} items")
+
+                # ── IP Rotation (Chạy 1 lần cho mỗi vòng lặp - 1 IP cho toàn bộ keyword) ────────────────────────────────
+                progress_rep = f"[Vòng {rep+1}]"
+                if self.use_tmproxy and self.tmproxy_key:
+                    d.app_stop("com.android.chrome")
+                    self._emit(f"{progress_rep} Rotating IP...")
+
+                    new_proxy = tm_proxy_api.get_new_proxy(
+                        self.status_update, self.serial,
+                        self.tm_location, self.tm_isp
+                    )
+                    if new_proxy:
+                        self._emit(f"{progress_rep} Setting proxy: {new_proxy}")
+                        RealPhone.change_proxy(self.serial, new_proxy)
+                        random_sleep(2, 4)
+
+                        # ── Verify IP qua Chrome (ip.me) ──────
+                        verify_ip_in_chrome(
+                            d, self.status_update, self.serial,
+                            expected_proxy_ip=new_proxy
+                        )
+                        random_sleep(1, 2)
+                    else:
+                        self._emit(f"{progress_rep} Proxy Fail → Old IP")
+                        random_sleep(2, 4)
+
+                elif self.reset_3g:
+                    # Reset mobile data để đổi IP
+                    d.app_stop("com.android.chrome")
+                    self._emit(f"{progress_rep} Resetting 3G...")
+                    RealPhone.reset_3g(self.serial, self.reset_3g_wait)
+                    self._emit(f"{progress_rep} 3G Reconnected")
+
+                else:
+                    # Static proxy (set once)
+                    if rep == 0:
+                        if self.proxy:
+                            self._emit(f"Setting Proxy: {self.proxy}")
+                            RealPhone.change_proxy(self.serial, self.proxy)
+                        else:
+                            RealPhone.remove_proxy(self.serial)
+                        time.sleep(2)
 
                 for index, data_item in enumerate(working_data):
                     if not self._is_running:
@@ -76,47 +118,6 @@ class Worker(QObject):
                         keyword, target_domain = data_item.split("|", 1)
                     else:
                         keyword, target_domain = "diệt mối", data_item or None
-
-                    # ── IP Rotation ────────────────────────────────
-                    if self.use_tmproxy and self.tmproxy_key:
-                        d.app_stop("com.android.chrome")
-                        self._emit(f"{progress} Rotating IP...")
-
-                        new_proxy = tm_proxy_api.get_new_proxy(
-                            self.status_update, self.serial,
-                            self.tm_location, self.tm_isp
-                        )
-                        if new_proxy:
-                            self._emit(f"{progress} Setting proxy: {new_proxy}")
-                            RealPhone.change_proxy(self.serial, new_proxy)
-                            random_sleep(2, 4)
-
-                            # ── Verify IP qua Chrome (ip.me) ──────
-                            verify_ip_in_chrome(
-                                d, self.status_update, self.serial,
-                                expected_proxy_ip=new_proxy
-                            )
-                            random_sleep(1, 2)
-                        else:
-                            self._emit(f"{progress} Proxy Fail → Old IP")
-                            random_sleep(2, 4)
-
-                    elif self.reset_3g:
-                        # Reset mobile data để đổi IP
-                        d.app_stop("com.android.chrome")
-                        self._emit(f"{progress} Resetting 3G...")
-                        RealPhone.reset_3g(self.serial, self.reset_3g_wait)
-                        self._emit(f"{progress} 3G Reconnected")
-
-                    else:
-                        # Static proxy (set once)
-                        if index == 0:
-                            if self.proxy:
-                                self._emit(f"Setting Proxy: {self.proxy}")
-                                RealPhone.change_proxy(self.serial, self.proxy)
-                            else:
-                                RealPhone.remove_proxy(self.serial)
-                            time.sleep(2)
 
                     # ── Delay giữa các task (anti-detect) ───────────
                     if index > 0:

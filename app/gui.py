@@ -279,7 +279,22 @@ class MainApp(QMainWindow):
         r3gLayout.addRow(QLabel("Lưu ý:"), QLabel("Tắt TMProxy nếu dùng Reset 3G. Yêu cầu SIM Data."))
 
         layout.addWidget(r3gGroup)
+
+        # ── Nút Lưu Cài Đặt ─────────────────────────────────────────
+        saveBtnLayout = QHBoxLayout()
+        saveBtn = QPushButton("Lưu Cài Đặt")
+        saveBtn.setFixedWidth(150)
+        saveBtn.clicked.connect(self.saveSettings)
+        saveBtnLayout.addStretch()
+        saveBtnLayout.addWidget(saveBtn)
+        saveBtnLayout.addStretch()
+        
+        layout.addLayout(saveBtnLayout)
         layout.addStretch()
+
+    def saveSettings(self):
+        self.saveConfig()
+        QMessageBox.information(self, "Thành công", "Đã lưu cài đặt thành công!")
 
     # ─────────────────────────────────────────────────────────────────
     #  DEVICE MANAGEMENT
