@@ -1,5 +1,9 @@
 import sys
 import os
+
+# Thêm đường dẫn C:\adb vào PATH của môi trường thực thi để adb, uiautomator2 và adbutils có thể nhận diện được.
+os.environ["PATH"] += os.pathsep + r"C:\adb"
+
 from PyQt5.QtWidgets import QApplication
 from PyQt5.QtCore import qInstallMessageHandler, QtMsgType
 from app.gui import MainApp

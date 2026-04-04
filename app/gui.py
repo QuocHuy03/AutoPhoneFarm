@@ -88,6 +88,8 @@ class MainApp(QMainWindow):
         self.use_tmproxy = False
         self.reset_3g = False
         self.reset_3g_wait = "8"
+        self.clear_chrome = True
+        self.gmail_list = ""
         self.device_config = {}
 
         if os.path.exists(self.config_file):
@@ -101,6 +103,8 @@ class MainApp(QMainWindow):
                 self.use_tmproxy = cfg.get("use_tmproxy", False)
                 self.reset_3g = cfg.get("reset_3g", False)
                 self.reset_3g_wait = cfg.get("reset_3g_wait", "8")
+                self.clear_chrome = cfg.get("clear_chrome", True)
+                self.gmail_list = cfg.get("gmail_list", "")
                 self.device_config = cfg.get("device_config", {})
             except Exception:
                 pass
@@ -116,6 +120,8 @@ class MainApp(QMainWindow):
             "use_tmproxy": self.useTmProxyCb.isChecked() if hasattr(self, 'useTmProxyCb') else self.use_tmproxy,
             "reset_3g": self.reset3gCb.isChecked() if hasattr(self, 'reset3gCb') else self.reset_3g,
             "reset_3g_wait": self.reset3gWaitInput.text() if hasattr(self, 'reset3gWaitInput') else self.reset_3g_wait,
+            "clear_chrome": self.clearChromeCb.isChecked() if hasattr(self, 'clearChromeCb') else self.clear_chrome,
+            "gmail_list": self.gmailInputArea.toPlainText() if hasattr(self, 'gmailInputArea') else self.gmail_list,
             "device_config": self._getDeviceConfigs(),
         }
         with open(self.config_file, "w", encoding="utf-8") as f:
@@ -128,11 +134,13 @@ class MainApp(QMainWindow):
             if not serial_item:
                 continue
             serial = serial_item.text()
-            data_col = self.tableWidget.item(row, 5).text() if self.tableWidget.item(row, 5) else ""
+            data_col = self.tableWidget.item(row, 4).text() if self.tableWidget.item(row, 4) else ""
+            gmail_col = self.tableWidget.item(row, 5).text() if self.tableWidget.item(row, 5) else ""
             
             if serial not in configs:
                 configs[serial] = {}
             configs[serial]["data"] = data_col
+            configs[serial]["gmail"] = gmail_col
         return configs
 
     # ─────────────────────────────────────────────────────────────────
@@ -140,7 +148,7 @@ class MainApp(QMainWindow):
     # ─────────────────────────────────────────────────────────────────
     def initUI(self):
         self.setWindowTitle("Auto Phone - @huyit32")
-        self.setGeometry(100, 100, 1150, 720)
+        self.setGeometry(100, 100, 1250, 820)
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
 
@@ -151,6 +159,10 @@ class MainApp(QMainWindow):
         self.clickAdsTab = QWidget()
         self.tabs.addTab(self.clickAdsTab, "Click Ads")
         self.initClickAdsTab()
+
+        self.gmailTab = QWidget()
+        self.tabs.addTab(self.gmailTab, "Account Gmail")
+        self.initGmailTab()
 
         self.settingTab = QWidget()
         self.tabs.addTab(self.settingTab, "Cài đặt")
@@ -180,12 +192,12 @@ class MainApp(QMainWindow):
         topLayout.addWidget(scanBtn)
         layout.addLayout(topLayout)
 
-        # Table: Chọn | Serial | Model | Proxy | TMKey | TM Loc | TM ISP | Dữ liệu | Trạng thái
+        # Table: Chọn | Serial | Model | Proxy/IP | Dữ liệu | Gmail | Trạng thái | Hành động
         self.tableWidget = QTableWidget()
         self.tableWidget.setColumnCount(8)
         self.tableWidget.setHorizontalHeaderLabels([
-            "Chọn", "Serial", "Model", "Pin/Nhiệt",
-            "Proxy / IP", "Dữ liệu (Key|Domain)", "Trạng thái", "Hành động"
+            "Chọn", "Serial", "Model",
+            "Proxy / IP", "Dữ liệu (Key|Domain)", "Gmail (Email|Pass)", "Trạng thái", "Hành động"
         ])
         self.tableWidget.horizontalHeader().setDefaultAlignment(Qt.AlignCenter)
         self.tableWidget.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
@@ -217,13 +229,86 @@ class MainApp(QMainWindow):
         layout.addWidget(dataGroupBox)
 
         btnLayout = QHBoxLayout()
-        applyBtn = QPushButton("Áp dụng cho hàng đã chọn")
+        applyBtn = QPushButton("Áp dụng Data cho hàng đã chọn")
         applyBtn.clicked.connect(self.applyDataToDevices)
-        saveBtn = QPushButton("Lưu tất cả cấu hình")
+        saveBtn = QPushButton("Lưu cấu hình")
         saveBtn.clicked.connect(self.saveConfig)
+        
+        # Tự động lưu khi sửa text
+        self.dataInputArea.textChanged.connect(self.saveConfig)
         btnLayout.addWidget(applyBtn)
         btnLayout.addWidget(saveBtn)
         layout.addLayout(btnLayout)
+        
+        # Add Execution buttons for this tab
+        exec_layout = QHBoxLayout()
+        exec_layout.addStretch()
+        self.startAdsBtn = QPushButton("Bắt đầu Click Ads")
+        self.startAdsBtn.setMinimumHeight(40)
+        self.startAdsBtn.setMinimumWidth(160)
+        self.startAdsBtn.setStyleSheet("background-color: #a6e3a1; color: #11111b; font-weight: bold; font-size: 14px; border-radius: 4px;")
+        self.stopAdsBtn = QPushButton("Dừng")
+        self.stopAdsBtn.setMinimumHeight(40)
+        self.stopAdsBtn.setMinimumWidth(160)
+        self.stopAdsBtn.setStyleSheet("background-color: #f38ba8; color: #11111b; font-weight: bold; font-size: 14px; border-radius: 4px;")
+        self.startAdsBtn.clicked.connect(lambda: self.startAutomation(mode="search"))
+        self.stopAdsBtn.clicked.connect(self.stopAutomation)
+        exec_layout.addWidget(self.startAdsBtn)
+        exec_layout.addWidget(self.stopAdsBtn)
+        layout.addLayout(exec_layout)
+
+        layout.addStretch()
+
+    # ─────────────────────────────────────────────────────────────────
+    #  TAB: GMAIL
+    # ─────────────────────────────────────────────────────────────────
+    def initGmailTab(self):
+        layout = QVBoxLayout()
+        self.gmailTab.setLayout(layout)
+
+        gmailGroupBox = QGroupBox("Danh sách tài khoản Gmail")
+        gmailLayout = QVBoxLayout()
+        gmailGroupBox.setLayout(gmailLayout)
+        gmailLayout.addWidget(QLabel("Mỗi dòng một mục (Định dạng: Email|Pass|2FA hoặc Email|Pass|Recovery|2FA):"))
+        self.gmailInputArea = QTextEdit()
+        self.gmailInputArea.setPlaceholderText("hquynhtuyet@gmail.com|MatKhau123|Secret2FA")
+        self.gmailInputArea.setPlainText(self.gmail_list)
+        gmailLayout.addWidget(self.gmailInputArea)
+        layout.addWidget(gmailGroupBox)
+
+        btnLayout = QHBoxLayout()
+        applyGmailBtn = QPushButton("Áp dụng Gmail cho hàng đã chọn")
+        applyGmailBtn.clicked.connect(self.applyGmailToDevices)
+        saveGmailBtn = QPushButton("Lưu cấu hình")
+        saveGmailBtn.clicked.connect(self.saveConfig)
+        
+        # Tự động lưu khi sửa text
+        self.gmailInputArea.textChanged.connect(self.saveConfig)
+
+        btnLayout.addWidget(applyGmailBtn)
+        btnLayout.addWidget(saveGmailBtn)
+        layout.addLayout(btnLayout)
+
+        # Execution buttons
+        exec_layout = QHBoxLayout()
+        exec_layout.addStretch()
+        self.startGmailMainBtn = QPushButton("Bắt đầu Login Gmail")
+        self.startGmailMainBtn.setMinimumHeight(40)
+        self.startGmailMainBtn.setMinimumWidth(160)
+        self.startGmailMainBtn.setStyleSheet("background-color: #89b4fa; color: #11111b; font-weight: bold; font-size: 14px; border-radius: 4px;")
+        
+        self.stopGmailBtn = QPushButton("Dừng")
+        self.stopGmailBtn.setMinimumHeight(40)
+        self.stopGmailBtn.setMinimumWidth(160)
+        self.stopGmailBtn.setStyleSheet("background-color: #f38ba8; color: #11111b; font-weight: bold; font-size: 14px; border-radius: 4px;")
+        
+        self.startGmailMainBtn.clicked.connect(lambda: self.startAutomation(mode="login_gmail"))
+        self.stopGmailBtn.clicked.connect(self.stopAutomation)
+        
+        exec_layout.addWidget(self.startGmailMainBtn)
+        exec_layout.addWidget(self.stopGmailBtn)
+        layout.addLayout(exec_layout)
+
         layout.addStretch()
 
     # ─────────────────────────────────────────────────────────────────
@@ -280,6 +365,15 @@ class MainApp(QMainWindow):
 
         layout.addWidget(r3gGroup)
 
+        # ── Dọn dẹp trình duyệt ──────────────────────────────────────
+        clearGroup = QGroupBox("Xoá dữ liệu Chrome")
+        clearLayout = QFormLayout()
+        clearGroup.setLayout(clearLayout)
+        self.clearChromeCb = QCheckBox("Dọn dẹp Chrome trước mỗi lượt chạy (Xóa đăng nhập cũ)")
+        self.clearChromeCb.setChecked(bool(self.clear_chrome))
+        clearLayout.addRow(QLabel("Click Ads:"), self.clearChromeCb)
+        layout.addWidget(clearGroup)
+
         # ── Nút Lưu Cài Đặt ─────────────────────────────────────────
         saveBtnLayout = QHBoxLayout()
         saveBtn = QPushButton("Lưu Cài Đặt")
@@ -334,15 +428,16 @@ class MainApp(QMainWindow):
             self._setReadOnly(row, 1, serial, center=True)
             # Col 2: Model
             self._setReadOnly(row, 2, model, center=True)
-            # Col 3: Pin/Nhiệt
-            self._setReadOnly(row, 3, "N/A", center=True)
-            # Col 4: Proxy
-            # Just display current proxy state (can be 'None' initially)
-            self._setReadOnly(row, 4, saved.get("current_proxy", "None"), center=True)
-            # Col 5: Data
+            # Col 3: Proxy/IP
+            self._setReadOnly(row, 3, saved.get("proxy", "None"), center=True)
+            # Col 4: Data
             item_data = QTableWidgetItem(saved.get("data", ""))
             item_data.setTextAlignment(Qt.AlignCenter)
-            self.tableWidget.setItem(row, 5, item_data)
+            self.tableWidget.setItem(row, 4, item_data)
+            # Col 5: Gmail
+            item_gmail = QTableWidgetItem(saved.get("gmail", ""))
+            item_gmail.setTextAlignment(Qt.AlignCenter)
+            self.tableWidget.setItem(row, 5, item_gmail)
             # Col 6: Status
             self._setReadOnly(row, 6, "Chưa khởi động", center=True)
             # Col 7: Action Button
@@ -391,15 +486,6 @@ class MainApp(QMainWindow):
                 item = self.tableWidget.item(row, 6) # Column 6 is Trạng thái
                 if item:
                     item.setText(status)
-                    item.setTextAlignment(Qt.AlignCenter)
-                return
-
-    def updateDeviceBattery(self, serial, info):
-        for row, dev in enumerate(self.devices):
-            if dev["serial"] == serial:
-                item = self.tableWidget.item(row, 3) # Column 3 is Pin/Nhiệt
-                if item:
-                    item.setText(info)
                     item.setTextAlignment(Qt.AlignCenter)
                 return
 
@@ -477,30 +563,14 @@ class MainApp(QMainWindow):
 
 
     def _updateProxyCell(self, serial: str, ip: str):
-        """Cập nhật cột Proxy/IP (col 4) trên main thread – thread-safe."""
+        """Cập nhật cột Proxy/IP (col 3) trên main thread – thread-safe."""
         for row, d in enumerate(self.devices):
             if d["serial"] == serial:
-                item = self.tableWidget.item(row, 4)
+                item = self.tableWidget.item(row, 3)
                 if item:
                     item.setText(ip)
                     item.setTextAlignment(Qt.AlignCenter)
                 break
-
-            
-    def checkBatterySelected(self):
-        """Check battery level and temperature of selected devices."""
-        if not self.selected_devices:
-            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
-            return
-        for dev in self.selected_devices:
-            serial = dev["serial"]
-            self.updateDeviceStatus(serial, "Kiểm tra Pin...")
-            def do_check(s=serial):
-                info = RealPhone.get_battery(s)
-                self.updateDeviceBattery(s, info)
-                self.updateDeviceStatus(s, "Đã cập nhật Pin")
-            t = threading.Thread(target=do_check, daemon=True)
-            t.start()
 
     def airplaneModeSelected(self):
         """Toggle airplane mode on selected devices to change IP."""
@@ -529,7 +599,7 @@ class MainApp(QMainWindow):
                 self.updateDeviceStatus(s, "Proxy Removed ✓")
                 for row, d in enumerate(self.devices):
                     if d["serial"] == s:
-                        item = self.tableWidget.item(row, 4)
+                        item = self.tableWidget.item(row, 3)
                         if item:
                             item.setText("None")
                         break
@@ -702,6 +772,7 @@ class MainApp(QMainWindow):
         cfg = self.device_config[serial]
         dlg = ProxyDialog(
             serial,
+            proxy=cfg.get("proxy", ""),
             tm_key=cfg.get("tm_key", ""),
             tm_loc=cfg.get("tm_loc", "0"),
             tm_isp=cfg.get("tm_isp", "0"),
@@ -711,7 +782,23 @@ class MainApp(QMainWindow):
             new_data = dlg.get_data()
             cfg.update(new_data)
             self.saveConfig()
-            self.refreshDevices() # Refresh to show UI updates if needed
+            
+            # Áp dụng proxy vào thiết bị ngay lập tức
+            proxy_val = new_data.get("proxy", "")
+            if proxy_val:
+                self.updateDeviceStatus(serial, f"Setting Proxy: {proxy_val}")
+                def do_set_proxy(s=serial, p=proxy_val):
+                    RealPhone.change_proxy(s, p)
+                    self.proxy_cell_update.emit(s, p)
+                    self.updateDeviceStatus(s, f"Proxy Set ✓: {p}")
+                t = threading.Thread(target=do_set_proxy, daemon=True)
+                t.start()
+            else:
+                # Nếu để trống proxy thì xóa
+                RealPhone.remove_proxy(serial)
+                self.proxy_cell_update.emit(serial, "None")
+            
+            self.refreshDevices()
             QMessageBox.information(self, "Lưu thành công", f"Đã cập nhật Proxy cho {serial}")
 
     def applyDataToDevices(self):
@@ -730,13 +817,38 @@ class MainApp(QMainWindow):
                 pair = lines[i % len(lines)].strip()
                 item = QTableWidgetItem(pair)
                 item.setTextAlignment(Qt.AlignCenter)
-                self.tableWidget.setItem(row, 5, item) # Dữ liệu is now Col 5
-        QMessageBox.information(self, "Thành công", "Đã áp dụng dữ liệu.")
+                self.tableWidget.setItem(row, 4, item) # Dữ liệu is Col 4
+                
+        # Tự động save sau khi áp dụng để update config.json
+        self.saveConfig()
+        QMessageBox.information(self, "Thành công", "Đã áp dụng dữ liệu Data.")
+
+    def applyGmailToDevices(self):
+        lines = self.gmailInputArea.toPlainText().strip().split("\n")
+        if not lines or lines == [""]:
+            QMessageBox.warning(self, "Lỗi", "Danh sách Gmail trống.")
+            return
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào ở Tab Thiết bị.")
+            return
+        for i, dev in enumerate(self.selected_devices):
+            row = next((r for r in range(self.tableWidget.rowCount())
+                        if self.tableWidget.item(r, 1) and
+                        self.tableWidget.item(r, 1).text() == dev["serial"]), None)
+            if row is not None:
+                pair = lines[i % len(lines)].strip()
+                item = QTableWidgetItem(pair)
+                item.setTextAlignment(Qt.AlignCenter)
+                self.tableWidget.setItem(row, 5, item) # Gmail is Col 5
+
+        # Tự động save sau khi áp dụng để update config.json
+        self.saveConfig()
+        QMessageBox.information(self, "Thành công", "Đã phân bổ Gmail cho các thiết bị.")
 
     # ─────────────────────────────────────────────────────────────────
     #  AUTOMATION
     # ─────────────────────────────────────────────────────────────────
-    def startAutomation(self):
+    def startAutomation(self, mode="search"):
         if not self.selected_devices:
             QMessageBox.warning(self, "Lỗi", "Vui lòng chọn ít nhất một thiết bị.")
             return
@@ -754,6 +866,8 @@ class MainApp(QMainWindow):
             reset_wait = int(self.reset3gWaitInput.text().strip())
         except:
             reset_wait = 8
+            
+        do_clear_chrome = self.clearChromeCb.isChecked() if hasattr(self, 'clearChromeCb') else True
 
         for dev in self.selected_devices:
             serial = dev["serial"]
@@ -773,13 +887,20 @@ class MainApp(QMainWindow):
             except:
                 tm_loc = tm_isp = 0
 
-            item_data = self.tableWidget.item(row, 5) # Dữ liệu is col 5
-            table_data = item_data.text().strip() if item_data else ""
-            if table_data:
-                data_list = [table_data]
-            else:
-                global_data = self.dataInputArea.toPlainText().strip().split("\n")
-                data_list = [x.strip() for x in global_data if x.strip()]
+            data_list = []
+            if mode == "search":
+                item_data = self.tableWidget.item(row, 4) # Col 4
+                table_data = item_data.text().strip() if item_data else ""
+                if table_data:
+                    data_list = [table_data]
+                else:
+                    global_data = self.dataInputArea.toPlainText().strip().split("\n")
+                    data_list = [x.strip() for x in global_data if x.strip()]
+            elif mode == "login_gmail":
+                item_gmail = self.tableWidget.item(row, 5) # Col 5
+                table_gmail = item_gmail.text().strip() if item_gmail else ""
+                if table_gmail:
+                    data_list = [table_gmail]
 
             if not data_list:
                 self.updateDeviceStatus(serial, "Thiếu dữ liệu")
@@ -796,6 +917,7 @@ class MainApp(QMainWindow):
             thread = QThread()
             worker = Worker(
                 serial=serial,
+                mode=mode,
                 proxy=proxy,
                 stay_time=stay_time,
                 xpath_timeout=xpath_timeout,
@@ -806,7 +928,8 @@ class MainApp(QMainWindow):
                 tm_location=tm_loc,
                 tm_isp=tm_isp,
                 reset_3g=do_reset_3g,
-                reset_3g_wait=reset_wait
+                reset_3g_wait=reset_wait,
+                clear_chrome=do_clear_chrome
             )
             worker.moveToThread(thread)
             self.active_threads[serial] = (thread, worker)
@@ -825,6 +948,7 @@ class MainApp(QMainWindow):
             thread.started.connect(worker.run)
             worker.finished.connect(make_finished_handler(serial, thread, worker))
             worker.status_update.connect(self.updateDeviceStatus)
+            worker.proxy_update.connect(self._updateProxyCell)
 
             thread.start()
             print(f"[{serial}] Automation started.")
@@ -868,30 +992,19 @@ class ButtonPanel(QWidget):
         grid.setSpacing(8)
 
         # ── Row 0 ─────────────────────────────────────────────────
-        self.checkBatteryBtn = QPushButton("Check Pin / Nhiệt")
-        self.checkIpBtn = QPushButton("Check IP")
         self.wakeAllBtn = QPushButton("Wake All (Bật Sáng)")
         self.wakeAllBtn.setObjectName("warnBtn")
-        self.installApkBtn = QPushButton("Cài APK")
-
-        grid.addWidget(self.checkBatteryBtn, 0, 0)
-        grid.addWidget(self.checkIpBtn, 0, 1)
-        grid.addWidget(self.wakeAllBtn, 0, 2)
-        grid.addWidget(self.installApkBtn, 0, 3)
-
-        # ── Row 1 ─────────────────────────────────────────────────
-        self.syncTimezoneBtn = QPushButton("Đồng bộ Múi Giờ")
-        self.grantPermsBtn = QPushButton("Cấp Full Quyền")
         self.killAppsBtn = QPushButton("Kill Apps (Về Home)")
         self.clearChromeBtn = QPushButton("Xóa Chrome")
         self.clearChromeBtn.setObjectName("warnBtn")
+        self.installApkBtn = QPushButton("Cài APK")
 
-        grid.addWidget(self.syncTimezoneBtn, 1, 0)
-        grid.addWidget(self.grantPermsBtn, 1, 1)
-        grid.addWidget(self.killAppsBtn, 1, 2)
-        grid.addWidget(self.clearChromeBtn, 1, 3)
+        grid.addWidget(self.wakeAllBtn, 0, 0)
+        grid.addWidget(self.killAppsBtn, 0, 1)
+        grid.addWidget(self.clearChromeBtn, 0, 2)
+        grid.addWidget(self.installApkBtn, 0, 3)
 
-        # ── Row 2 ─────────────────────────────────────────────────
+        # ── Row 1 ─────────────────────────────────────────────────
         self.airplaneBtn = QPushButton("Airplane Mode")
         self.airplaneBtn.setObjectName("warnBtn")
         self.removeProxyBtn = QPushButton("Xóa Proxy HTTP")
@@ -900,10 +1013,10 @@ class ButtonPanel(QWidget):
         self.rebootBtn = QPushButton("Reboot")
         self.rebootBtn.setObjectName("warnBtn")
 
-        grid.addWidget(self.airplaneBtn, 2, 0)
-        grid.addWidget(self.removeProxyBtn, 2, 1)
-        grid.addWidget(self.reset3gBtn, 2, 2)
-        grid.addWidget(self.rebootBtn, 2, 3)
+        grid.addWidget(self.airplaneBtn, 1, 0)
+        grid.addWidget(self.removeProxyBtn, 1, 1)
+        grid.addWidget(self.reset3gBtn, 1, 2)
+        grid.addWidget(self.rebootBtn, 1, 3)
 
         for col in range(4):
             grid.setColumnStretch(col, 1)
@@ -914,30 +1027,31 @@ class ButtonPanel(QWidget):
         exec_layout = QHBoxLayout()
         exec_layout.addStretch()
         
-        self.startBtn = QPushButton("Bắt đầu")
+        self.startBtn = QPushButton("Bắt đầu Click Ads")
         self.startBtn.setMinimumHeight(40)
         self.startBtn.setMinimumWidth(160)
         self.startBtn.setStyleSheet("background-color: #a6e3a1; color: #11111b; font-weight: bold; font-size: 14px; border-radius: 4px;")
+
+        self.startGmailBtn = QPushButton("Bắt đầu Login Gmail")
+        self.startGmailBtn.setMinimumHeight(40)
+        self.startGmailBtn.setMinimumWidth(160)
+        self.startGmailBtn.setStyleSheet("background-color: #89b4fa; color: #11111b; font-weight: bold; font-size: 14px; border-radius: 4px;")
         
-        self.stopBtn = QPushButton("Dừng")
+        self.stopBtn = QPushButton("Dừng Tất cả")
         self.stopBtn.setMinimumHeight(40)
-        self.stopBtn.setMinimumWidth(160)
+        self.stopBtn.setMinimumWidth(150)
         self.stopBtn.setStyleSheet("background-color: #f38ba8; color: #11111b; font-weight: bold; font-size: 14px; border-radius: 4px;")
 
         exec_layout.addWidget(self.startBtn)
+        exec_layout.addWidget(self.startGmailBtn)
         exec_layout.addWidget(self.stopBtn)
         
         main_layout.addLayout(exec_layout)
         self.setLayout(main_layout)
 
         # ── Connect signals ────────────────────────────────────
-        self.checkBatteryBtn.clicked.connect(self.main_app.checkBatterySelected)
-        self.checkIpBtn.clicked.connect(self.main_app.checkIPSelected)
         self.wakeAllBtn.clicked.connect(self.main_app.wakeUpAllSelected)
         self.installApkBtn.clicked.connect(self.main_app.installApkSelected)
-        
-        self.syncTimezoneBtn.clicked.connect(self.main_app.syncTimezoneSelected)
-        self.grantPermsBtn.clicked.connect(self.main_app.grantPermissionsSelected)
         self.killAppsBtn.clicked.connect(self.main_app.killAppsSelected)
         self.clearChromeBtn.clicked.connect(self.main_app.clearChromeSelected)
 
@@ -946,7 +1060,8 @@ class ButtonPanel(QWidget):
         self.reset3gBtn.clicked.connect(self.main_app.reset3GSelected)
         self.rebootBtn.clicked.connect(self.main_app.rebootSelected)
         
-        self.startBtn.clicked.connect(self.main_app.startAutomation)
+        self.startBtn.clicked.connect(lambda: self.main_app.startAutomation(mode="search"))
+        self.startGmailBtn.clicked.connect(lambda: self.main_app.startAutomation(mode="login_gmail"))
         self.stopBtn.clicked.connect(self.main_app.stopAutomation)
 
 
@@ -1020,7 +1135,7 @@ class StyledDialog(QDialog):
         return self.lineEdit.text()
 
 class ProxyDialog(QDialog):
-    def __init__(self, serial, tm_key="", tm_loc="0", tm_isp="0", parent=None):
+    def __init__(self, serial, proxy="", tm_key="", tm_loc="0", tm_isp="0", parent=None):
         super().__init__(parent)
         self.serial = serial
         self.setWindowTitle(f"Cài đặt Proxy: {serial}")
@@ -1032,6 +1147,11 @@ class ProxyDialog(QDialog):
         layout.setContentsMargins(18, 18, 18, 14)
 
         form = QFormLayout()
+
+        # Static Proxy Input
+        self.proxyInput = QLineEdit(proxy)
+        self.proxyInput.setPlaceholderText("IP:Port (Ví dụ: 192.168.1.10:8080)")
+        form.addRow(QLabel("Static Proxy:"), self.proxyInput)
 
         # Key Input
         self.keyInput = QLineEdit(tm_key)
@@ -1116,6 +1236,7 @@ class ProxyDialog(QDialog):
 
     def get_data(self):
         return {
+            "proxy": self.proxyInput.text().strip(),
             "tm_key": self.keyInput.text().strip(),
             "tm_loc": self.comboLoc.currentData() or "0",
             "tm_isp": self.comboIsp.currentData() or "0",

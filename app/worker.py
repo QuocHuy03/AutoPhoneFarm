@@ -2,19 +2,21 @@ import time
 import uiautomator2 as u2
 from PyQt5.QtCore import pyqtSignal, QObject
 from utils.cb_helper import RealPhone
-from app.automation.chrome_search import run_chrome_search, verify_ip_in_chrome
+from app.automation.chrome_search import run_chrome_search
 from utils.api_helper import TMProxy
 from app.automation.anti_detect import randomize_data_order, inter_task_delay, random_sleep
+from app.automation.login_gmail import run_login_gmail
 
 
 class Worker(QObject):
     finished = pyqtSignal()
     status_update = pyqtSignal(str, str)  # serial, status
+    proxy_update = pyqtSignal(str, str)   # serial, ip
 
     def __init__(self, serial, proxy, stay_time, xpath_timeout=20,
                  use_tmproxy=False, tmproxy_key="", data_list=None,
                  repeat_count=1, tm_location=0, tm_isp=0,
-                 reset_3g=False, reset_3g_wait=8):
+                 reset_3g=False, reset_3g_wait=8, mode="search", clear_chrome=True):
         super().__init__()
         self.serial = serial           # ADB serial of real phone
         self.proxy = proxy
@@ -28,6 +30,8 @@ class Worker(QObject):
         self.tm_isp = tm_isp
         self.reset_3g = reset_3g
         self.reset_3g_wait = reset_3g_wait
+        self.mode = mode
+        self.clear_chrome = clear_chrome
         self._is_running = True
 
     def stop(self):
@@ -79,14 +83,9 @@ class Worker(QObject):
                     if new_proxy:
                         self._emit(f"{progress_rep} Setting proxy: {new_proxy}")
                         RealPhone.change_proxy(self.serial, new_proxy)
+                        # Cập nhật cột Proxy/IP trên giao diện
+                        self.proxy_update.emit(self.serial, new_proxy)
                         random_sleep(2, 4)
-
-                        # ── Verify IP qua Chrome (ip.me) ──────
-                        verify_ip_in_chrome(
-                            d, self.status_update, self.serial,
-                            expected_proxy_ip=new_proxy
-                        )
-                        random_sleep(1, 2)
                     else:
                         self._emit(f"{progress_rep} Proxy Fail → Old IP")
                         random_sleep(2, 4)
@@ -104,9 +103,16 @@ class Worker(QObject):
                         if self.proxy:
                             self._emit(f"Setting Proxy: {self.proxy}")
                             RealPhone.change_proxy(self.serial, self.proxy)
+                            # Cập nhật cột Proxy/IP trên giao diện
+                            self.proxy_update.emit(self.serial, self.proxy)
                         else:
                             RealPhone.remove_proxy(self.serial)
                         time.sleep(2)
+
+                # ── Mở ip.me trên Chrome để hiển thị IP trước khi chạy task ──
+                self._emit(f"{progress_rep} Checking IP (ip.me)...")
+                d.shell('am start -a android.intent.action.VIEW -d "https://ip.me" com.android.chrome')
+                random_sleep(5, 7)
 
                 for index, data_item in enumerate(working_data):
                     if not self._is_running:
@@ -125,12 +131,20 @@ class Worker(QObject):
 
                     # ── Run automation ─────────────────────────────
                     try:
-                        run_chrome_search(
-                            d, target_domain, self.serial,
-                            self.status_update, self.stay_time,
-                            keyword, self.xpath_timeout,
-                            stop_check=lambda: not self._is_running
-                        )
+                        if self.mode == "login_gmail":
+                            run_login_gmail(
+                                d, data_item, self.serial,
+                                self.status_update, self.xpath_timeout,
+                                stop_check=lambda: not self._is_running
+                            )
+                        else:
+                            run_chrome_search(
+                                d, target_domain, self.serial,
+                                self.status_update, self.stay_time,
+                                keyword, self.xpath_timeout,
+                                clear_chrome=self.clear_chrome,
+                                stop_check=lambda: not self._is_running
+                            )
                     except Exception as task_error:
                         self._emit(f"Task Err: {str(task_error)[:20]}")
 

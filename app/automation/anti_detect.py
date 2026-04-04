@@ -7,33 +7,6 @@ import random
 import unicodedata
 
 # ─────────────────────────────────────────────────────────────────
-#  ORGANIC WARMUP KEYWORDS  –  tìm kiếm ngẫu nhiên trước keyword chính
-# ─────────────────────────────────────────────────────────────────
-WARMUP_KEYWORDS = [
-    "thời tiết hôm nay",
-    "tin tức mới nhất",
-    "tỷ giá USD hôm nay",
-    "lịch bóng đá hôm nay",
-    "giá vàng hôm nay",
-    "thời tiết Hà Nội",
-    "thời tiết Sài Gòn",
-    "kết quả xổ số",
-    "phim hay 2025",
-    "đọc báo online",
-    "cách nấu phở",
-    "review điện thoại mới",
-    "mẹo tiết kiệm điện",
-    "bài tập thể dục tại nhà",
-    "công thức nấu ăn đơn giản",
-    "du lịch Đà Nẵng",
-    "học tiếng Anh online",
-    "sức khỏe gia đình",
-    "mua sắm online giá rẻ",
-    "cách trồng rau sạch",
-]
-
-
-# ─────────────────────────────────────────────────────────────────
 #  1. RANDOM SLEEP  –  thay thế time.sleep() cố định
 # ─────────────────────────────────────────────────────────────────
 def random_sleep(min_s, max_s):
@@ -92,79 +65,6 @@ def human_type(d, text, serial="", use_ascii=False):
             time.sleep(random.uniform(0.08, 0.22))
 
     random_sleep(0.3, 0.7)
-
-
-# ─────────────────────────────────────────────────────────────────
-#  3. ORGANIC WARMUP  –  search ngẫu nhiên trước keyword chính
-# ─────────────────────────────────────────────────────────────────
-def organic_warmup(d, status_signal, emulator_name, stop_check=None):
-    """
-    Thực hiện 1 tìm kiếm ngẫu nhiên (tin tức, thời tiết...) để tạo
-    lịch sử duyệt web tự nhiên trước khi search keyword mục tiêu.
-    Giảm khả năng bị Google đánh dấu là "fresh bot session".
-    """
-    # 30% chance skip warmup (giống người bình thường đôi khi mở Chrome và search thẳng)
-    if random.random() < 0.30:
-        print(f"[{emulator_name}][ANTI] Skip warmup (natural variation)")
-        return
-
-    warmup_kw = random.choice(WARMUP_KEYWORDS)
-    print(f"[{emulator_name}][ANTI] Organic warmup: '{warmup_kw}'")
-    status_signal.emit(emulator_name, "Warming up...")
-
-    try:
-        # Tìm search box
-        from app.automation.chrome_search import RID_SEARCHBOX, RID_URLBAR, _wait
-        el = _wait(d, RID_SEARCHBOX, timeout=5)
-        if not el:
-            el = _wait(d, RID_URLBAR, timeout=3)
-        if not el:
-            print(f"[{emulator_name}][ANTI] Warmup: search box not found, skip")
-            return
-
-        el.click()
-        random_sleep(0.3, 0.8)
-
-        # Gõ keyword warmup kiểu người thật
-        human_type(d, warmup_kw, serial=emulator_name)
-        d.press("enter")
-        random_sleep(3, 6)
-
-        if stop_check and stop_check():
-            return
-
-        # Lướt nhẹ kết quả (giống đọc lướt)
-        scroll_count = random.randint(1, 3)
-        for _ in range(scroll_count):
-            human_scroll(d)
-            random_sleep(1.5, 3.5)
-
-        # Đôi khi click 1 kết quả organic rồi quay lại (~25%)
-        if random.random() < 0.25:
-            try:
-                # Click link đầu tiên trong kết quả
-                w, h = d.window_size()
-                d.click(random.randint(int(w * 0.1), int(w * 0.9)),
-                        random.randint(int(h * 0.3), int(h * 0.5)))
-                random_sleep(3, 7)
-                d.press("back")
-                random_sleep(1, 2)
-            except Exception:
-                pass
-
-        # Quay về search mới
-        el_url = _wait(d, RID_URLBAR, timeout=3)
-        if not el_url:
-            el_url = _wait(d, RID_SEARCHBOX, timeout=3)
-        if el_url:
-            el_url.click()
-            random_sleep(0.3, 0.6)
-
-        status_signal.emit(emulator_name, "Warmup done")
-        print(f"[{emulator_name}][ANTI] Warmup completed")
-
-    except Exception as e:
-        print(f"[{emulator_name}][ANTI] Warmup error (non-fatal): {e}")
 
 
 # ─────────────────────────────────────────────────────────────────

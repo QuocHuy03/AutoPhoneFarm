@@ -1,7 +1,7 @@
 import time
 import random
 from app.automation.anti_detect import (
-    human_type, random_sleep, organic_warmup, jitter_click,
+    human_type, random_sleep, jitter_click,
     human_scroll, simulate_reading
 )
 
@@ -251,7 +251,7 @@ def _find_domain_in_ads(d, target_domain):
 
 
 def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=60,
-                      keyword="diệt mối", xpath_timeout=20,
+                      keyword="diệt mối", xpath_timeout=20, clear_chrome=True,
                       stop_check=None):
     """
     Automation click ads trên Chrome thật:
@@ -304,10 +304,14 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
                     print(f"Wake err: {e}")
 
                 # 2. Clear + mở Chrome
-                status_signal.emit(emulator_name, f"{progress} Opening Chrome...")
+                if clear_chrome:
+                    status_signal.emit(emulator_name, f"{progress} Opening Chrome (Clean)...")
+                else:
+                    status_signal.emit(emulator_name, f"{progress} Opening Chrome (Preserved)...")
                 try:
                     d.app_stop(app_pkg)
-                    d.app_clear(app_pkg)
+                    if clear_chrome:
+                        d.app_clear(app_pkg)
                 except Exception:
                     pass
                 d.app_start(app_pkg)
