@@ -116,11 +116,17 @@ class RealPhone:
     def change_proxy(serial, proxy):
         """
         Set HTTP proxy on device.
-        proxy format: 'host:port'
+        proxy format: 'host:port' or 'host:port:user:pass'
         """
-        ADB.run(serial, f"shell settings put global http_proxy {proxy}")
-        if ":" in proxy:
-            host, port = proxy.split(":", 1)
+        # If proxy has user:pass, only set host:port in global settings
+        proxy_ip_port = proxy
+        if proxy.count(":") >= 2:
+            parts = proxy.split(":")
+            proxy_ip_port = f"{parts[0]}:{parts[1]}"
+            
+        ADB.run(serial, f"shell settings put global http_proxy {proxy_ip_port}")
+        if ":" in proxy_ip_port:
+            host, port = proxy_ip_port.split(":", 1)
             ADB.run(serial, f"shell settings put global global_http_proxy_host {host}")
             ADB.run(serial, f"shell settings put global global_http_proxy_port {port}")
         ADB.run(serial, "shell am broadcast -a android.intent.action.PROXY_CHANGE")

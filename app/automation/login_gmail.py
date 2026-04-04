@@ -17,13 +17,13 @@ def _wait(d, selector, timeout=6, by="resource-id"):
         pass
     return None
 
-def run_login_gmail(d, account_data, emulator_name, status_signal, xpath_timeout=20, clear_chrome=True, stop_check=None):
+def run_login_gmail(d, account_data, emulator_name, status_signal, xpath_timeout=20, clear_chrome=True, proxy_string=None, stop_check=None):
     """
     1. Clear & Open Chrome (always clean Chrome to ensure no account is logged in).
     2. Go to Google Login.
     3. Input Email & Password & Recovery.
     """
-    from app.automation.chrome_utils import dismiss_chrome_setup
+    from app.automation.chrome_utils import dismiss_chrome_setup, handle_proxy_auth
     app_pkg = "com.android.chrome"
     d.wait_timeout = xpath_timeout
 
@@ -71,11 +71,18 @@ def run_login_gmail(d, account_data, emulator_name, status_signal, xpath_timeout
         dismiss_chrome_setup(d)
 
         if stop_check and stop_check(): return
+        
+        # 3.5. Xử lý proxy auth ngay sau khi mở Chrome (nếu có)
+        if proxy_string:
+            handle_proxy_auth(d, proxy_string, emulator_name, status_signal)
 
         # 4. Navigate to Login Page
         status_signal.emit(emulator_name, "Mở trang đăng nhập...")
         d.shell(f"am start -a android.intent.action.VIEW -d \"https://accounts.google.com/ServiceLogin\" {app_pkg}")
         random_sleep(5, 8)
+
+        if proxy_string:
+            handle_proxy_auth(d, proxy_string, emulator_name, status_signal)
 
         # Xử lý Bottom Sheet "Đăng nhập vào Chrome" (Account Picker) nếu nó hiên lên
         try:

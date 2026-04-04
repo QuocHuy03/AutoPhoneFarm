@@ -252,7 +252,7 @@ def _find_domain_in_ads(d, target_domain):
 
 def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=60,
                       keyword="diệt mối", xpath_timeout=20, clear_chrome=True,
-                      stop_check=None):
+                      proxy_string=None, stop_check=None):
     """
     Automation click ads trên Chrome thật:
     1. Wake + swipe unlock
@@ -306,10 +306,13 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
                 random_sleep(3, 5)
 
                 # 3. Bỏ qua màn hình đăng nhập, "Got it", notification prompt
-                from app.automation.chrome_utils import dismiss_chrome_setup
+                from app.automation.chrome_utils import dismiss_chrome_setup, handle_proxy_auth
                 status_signal.emit(emulator_name, f"{progress} Skip setup...")
                 dismiss_chrome_setup(d)
                 random_sleep(0.8, 1.5)
+
+                if proxy_string:
+                    handle_proxy_auth(d, proxy_string, emulator_name, status_signal)
 
                 # ── BIẾN THỂ MỚI: Mở thẳng link tìm kiếm, KHÔNG CẦN TỰ GÕ SEARCH ──
                 status_signal.emit(emulator_name, f"{progress} Loading Search...")
@@ -326,6 +329,9 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
                     print(f"[{emulator_name}] Intent open failed: {e}")
                 
                 random_sleep(5, 8)  # Chờ kết quả tải
+
+                if proxy_string:
+                    handle_proxy_auth(d, proxy_string, emulator_name, status_signal)
 
                 # 6. Xác nhận có quảng cáo không (Chờ tối đa 10s cho web tải)
                 status_signal.emit(emulator_name, f"{progress} Waiting for results...")

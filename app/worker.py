@@ -72,6 +72,8 @@ class Worker(QObject):
 
                 # ── IP Rotation (Chạy 1 lần cho mỗi vòng lặp - 1 IP cho toàn bộ keyword) ────────────────────────────────
                 progress_rep = f"[Vòng {rep+1}]"
+                new_proxy = None
+                
                 if self.use_tmproxy and self.tmproxy_key:
                     d.app_stop("com.android.chrome")
                     self._emit(f"{progress_rep} Rotating IP...")
@@ -112,14 +114,22 @@ class Worker(QObject):
                 # ── Mở ip.me trên Chrome để hiển thị IP trước khi chạy task ──
                 self._emit(f"{progress_rep} Checking IP (ip.me)...")
                 # Wake + unlock, mở Chrome và bỏ qua Setup trước khi check ip.me
-                from app.automation.chrome_utils import dismiss_chrome_setup, wake_and_unlock
+                # Wake + unlock, mở Chrome và bỏ qua Setup trước khi check ip.me
+                from app.automation.chrome_utils import dismiss_chrome_setup, wake_and_unlock, handle_proxy_auth
                 wake_and_unlock(d, emulator_name=self.serial, status_signal=self.status_update)
                 d.app_start("com.android.chrome")
                 time.sleep(2)
                 dismiss_chrome_setup(d)
                 
                 d.shell('am start -a android.intent.action.VIEW -d "https://ip.me" com.android.chrome')
-                random_sleep(5, 7)
+                random_sleep(3, 5)
+
+                # Xử lý proxy auth nếu có
+                current_proxy = new_proxy if (self.use_tmproxy and self.tmproxy_key) else self.proxy
+                if current_proxy:
+                    handle_proxy_auth(d, current_proxy, self.serial, self.status_update)
+
+                random_sleep(2, 3)
 
                 for index, data_item in enumerate(working_data):
                     if not self._is_running:
@@ -142,6 +152,8 @@ class Worker(QObject):
                             run_login_gmail(
                                 d, data_item, self.serial,
                                 self.status_update, self.xpath_timeout,
+                                clear_chrome=self.clear_chrome,
+                                proxy_string=current_proxy,
                                 stop_check=lambda: not self._is_running
                             )
                         else:
@@ -150,6 +162,7 @@ class Worker(QObject):
                                 self.status_update, self.stay_time,
                                 keyword, self.xpath_timeout,
                                 clear_chrome=self.clear_chrome,
+                                proxy_string=current_proxy,
                                 stop_check=lambda: not self._is_running
                             )
                     except Exception as task_error:
