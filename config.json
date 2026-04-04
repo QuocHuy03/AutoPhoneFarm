@@ -6,8 +6,8 @@
     "use_tmproxy": true,
     "reset_3g": true,
     "reset_3g_wait": "8",
-    "clear_chrome": true,
-    "gmail_list": "",
+    "clear_chrome": false,
+    "gmail_list": "hoofqthais@gmail.com|h3BPmhRMYUj|onm7ito2fhel3sfhzdvpjxphrtieqkgr",
     "device_config": {
         "RF8XC0GJ8GN": {
             "tm_key": "64a70c90247acb88fd1310b6551710ec",
@@ -21,7 +21,8 @@
             "tm_key": "78958d1a66ce02308440acdfc3b73c9f",
             "tm_loc": "9",
             "tm_isp": "0",
-            "data": ""
+            "data": "",
+            "gmail": "hoofqthais@gmail.com|h3BPmhRMYUj|onm7ito2fhel3sfhzdvpjxphrtieqkgr"
         }
     }
 }

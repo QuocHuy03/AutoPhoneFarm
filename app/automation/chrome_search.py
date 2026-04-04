@@ -288,20 +288,8 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
                 progress = f"[{current_success+1}/{target_success}]"
 
                 # 1. Wake + unlock
-                status_signal.emit(emulator_name, "Waking screen...")
-                try:
-                    d.screen_on()  # Ép sáng màn hình
-                    random_sleep(0.8, 1.5)
-                    try:
-                        d.unlock() # Hàm mở khoá chuẩn của uiautomator2 (mở khoá vuốt)
-                    except:
-                        pass
-                    # Vuốt mở khoá backup
-                    w, h = d.window_size()
-                    d.swipe(w // 2, int(h * 0.95), w // 2, int(h * 0.05), duration=0.1)
-                    random_sleep(0.8, 1.5)
-                except Exception as e:
-                    print(f"Wake err: {e}")
+                from app.automation.chrome_utils import wake_and_unlock
+                wake_and_unlock(d, emulator_name=emulator_name, status_signal=status_signal)
 
                 # 2. Clear + mở Chrome
                 if clear_chrome:
@@ -317,58 +305,11 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
                 d.app_start(app_pkg)
                 random_sleep(3, 5)
 
-                # 3. Bỏ qua màn hình đăng nhập (nếu có)
-                dismissed = False
-                el_dismiss = _wait(d, RID_DISMISS, timeout=2)
-                if el_dismiss:
-                    print(f"[{emulator_name}] Clicked skip login via resource-id")
-                    el_dismiss.click()
-                    dismissed = True
-                else:
-                    for txt in DISMISS_TEXTS:
-                        try:
-                            el = d(text=txt)
-                            if el.wait(timeout=0.5):
-                                el.click()
-                                dismissed = True
-                                break
-                        except Exception:
-                            pass
-                if dismissed:
-                    status_signal.emit(emulator_name, f"{progress} Skip login...")
-                    random_sleep(0.8, 1.5)
-
-                # 4. Bấm "Got it" / "Tôi hiểu" (nếu có)
-                acked = False
-                el_ack = _wait(d, RID_ACK, timeout=2)
-                if el_ack:
-                    el_ack.click()
-                    acked = True
-                else:
-                    for txt in ACK_TEXTS:
-                        try:
-                            el = d(text=txt)
-                            if el.wait(timeout=0.5):
-                                el.click()
-                                acked = True
-                                break
-                        except Exception:
-                            pass
-                if acked:
-                    status_signal.emit(emulator_name, f"{progress} Got it...")
-                    random_sleep(0.8, 1.5)
-
-                # 4.5. Xử lý popup xin quyền thông báo (Android 13+)
-                try:
-                    for txt in ["Không cho phép", "Don't allow", "Từ chối", "Deny"]:
-                        el_perm = d(text=txt)
-                        if el_perm.wait(timeout=0.5):
-                            el_perm.click()
-                            status_signal.emit(emulator_name, f"{progress} Denied notifications...")
-                            random_sleep(0.5, 1.0)
-                            break
-                except Exception:
-                    pass
+                # 3. Bỏ qua màn hình đăng nhập, "Got it", notification prompt
+                from app.automation.chrome_utils import dismiss_chrome_setup
+                status_signal.emit(emulator_name, f"{progress} Skip setup...")
+                dismiss_chrome_setup(d)
+                random_sleep(0.8, 1.5)
 
                 # ── BIẾN THỂ MỚI: Mở thẳng link tìm kiếm, KHÔNG CẦN TỰ GÕ SEARCH ──
                 status_signal.emit(emulator_name, f"{progress} Loading Search...")

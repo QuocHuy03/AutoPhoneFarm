@@ -1,6 +1,7 @@
 import os
 import json
 import threading
+import time
 from PyQt5.QtWidgets import (
     QMainWindow, QCheckBox, QVBoxLayout, QWidget, QPushButton,
     QTableWidget, QTableWidgetItem, QHBoxLayout,
@@ -289,26 +290,6 @@ class MainApp(QMainWindow):
         btnLayout.addWidget(saveGmailBtn)
         layout.addLayout(btnLayout)
 
-        # Execution buttons
-        exec_layout = QHBoxLayout()
-        exec_layout.addStretch()
-        self.startGmailMainBtn = QPushButton("Bắt đầu Login Gmail")
-        self.startGmailMainBtn.setMinimumHeight(40)
-        self.startGmailMainBtn.setMinimumWidth(160)
-        self.startGmailMainBtn.setStyleSheet("background-color: #89b4fa; color: #11111b; font-weight: bold; font-size: 14px; border-radius: 4px;")
-        
-        self.stopGmailBtn = QPushButton("Dừng")
-        self.stopGmailBtn.setMinimumHeight(40)
-        self.stopGmailBtn.setMinimumWidth(160)
-        self.stopGmailBtn.setStyleSheet("background-color: #f38ba8; color: #11111b; font-weight: bold; font-size: 14px; border-radius: 4px;")
-        
-        self.startGmailMainBtn.clicked.connect(lambda: self.startAutomation(mode="login_gmail"))
-        self.stopGmailBtn.clicked.connect(self.stopAutomation)
-        
-        exec_layout.addWidget(self.startGmailMainBtn)
-        exec_layout.addWidget(self.stopGmailBtn)
-        layout.addLayout(exec_layout)
-
         layout.addStretch()
 
     # ─────────────────────────────────────────────────────────────────
@@ -554,6 +535,13 @@ class MainApp(QMainWindow):
             serial = dev["serial"]
             self.updateDeviceStatus(serial, "Checking IP...")
             def do_check(s=serial):
+                # 1. Wake screen
+                RealPhone.wake_up(s)
+                time.sleep(0.5)
+                # 2. Mở Chrome vào trang check IP để user thấy trực quan
+                ADB.run(s, 'shell am start -a android.intent.action.VIEW -d "https://api.ipify.org" com.android.chrome', timeout=10)
+                time.sleep(4)  # Chờ Chrome load xong
+                # 3. Lấy IP qua shell
                 ip = RealPhone.check_ip(s)
                 self.updateDeviceStatus(s, f"IP: {ip}")
                 # Emit signal → _updateProxyCell chạy trên main thread (thread-safe)

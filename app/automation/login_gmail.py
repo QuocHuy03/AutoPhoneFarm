@@ -17,12 +17,13 @@ def _wait(d, selector, timeout=6, by="resource-id"):
         pass
     return None
 
-def run_login_gmail(d, account_data, emulator_name, status_signal, xpath_timeout=20, stop_check=None):
+def run_login_gmail(d, account_data, emulator_name, status_signal, xpath_timeout=20, clear_chrome=True, stop_check=None):
     """
     1. Clear & Open Chrome (always clean Chrome to ensure no account is logged in).
     2. Go to Google Login.
     3. Input Email & Password & Recovery.
     """
+    from app.automation.chrome_utils import dismiss_chrome_setup
     app_pkg = "com.android.chrome"
     d.wait_timeout = xpath_timeout
 
@@ -49,20 +50,16 @@ def run_login_gmail(d, account_data, emulator_name, status_signal, xpath_timeout
         status_signal.emit(emulator_name, "Bắt đầu Login Gmail...")
         
         # 1. Wake + unlock
-        try:
-            d.screen_on()
-            random_sleep(0.8, 1.5)
-            w, h = d.window_size()
-            d.swipe(w // 2, int(h * 0.95), w // 2, int(h * 0.05), duration=0.1)
-            random_sleep(0.8, 1.5)
-        except:
-            pass
+        from app.automation.chrome_utils import wake_and_unlock
+        wake_and_unlock(d, emulator_name=emulator_name, status_signal=status_signal)
 
-        # 2. Clear Chrome (Always clear for fresh login)
-        status_signal.emit(emulator_name, "Dọn dẹp Chrome...")
+        # 2. Clear Chrome
+        if clear_chrome:
+            status_signal.emit(emulator_name, "Dọn dẹp Chrome...")
         try:
             d.app_stop(app_pkg)
-            d.app_clear(app_pkg)
+            if clear_chrome:
+                d.app_clear(app_pkg)
         except:
             pass
         d.app_start(app_pkg)
@@ -71,36 +68,7 @@ def run_login_gmail(d, account_data, emulator_name, status_signal, xpath_timeout
         if stop_check and stop_check(): return
 
         # 3. Dismiss Chrome setup
-        el_dismiss = _wait(d, RID_DISMISS, timeout=2)
-        if el_dismiss: el_dismiss.click()
-        else:
-            for txt in ["Use without an account", "Sử dụng mà không cần tài khoản"]:
-                try:
-                    el = d(text=txt)
-                    if el.wait(timeout=0.5):
-                        el.click()
-                        break
-                except: pass
-
-        el_ack = _wait(d, RID_ACK, timeout=2)
-        if el_ack: el_ack.click()
-        else:
-            for txt in ["Got it", "Tôi hiểu", "Tiếp tục", "OK"]:
-                try:
-                    el = d(text=txt)
-                    if el.wait(timeout=0.5):
-                        el.click()
-                        break
-                except: pass
-        
-        # Handle notification prompt
-        try:
-            for txt in ["Không cho phép", "Don't allow", "Từ chối", "Deny"]:
-                el_perm = d(text=txt)
-                if el_perm.wait(timeout=0.5):
-                    el_perm.click()
-                    break
-        except: pass
+        dismiss_chrome_setup(d)
 
         if stop_check and stop_check(): return
 
@@ -171,6 +139,62 @@ def run_login_gmail(d, account_data, emulator_name, status_signal, xpath_timeout
             return
 
         random_sleep(5, 7)
+        if stop_check and stop_check(): return
+
+        # ── Xử lý màn hình "Verify it's you" (Chọn phương thức xác minh) ──
+        # Google có thể hiện màn hình yêu cầu chọn cách xác minh
+        # Nếu có recovery email → click "Confirm your recovery email"
+        # Nếu có 2FA → sẽ xử lý ở bước sau
+        try:
+            verify_screen = d.xpath('//*[contains(@text, "Verify it") or contains(@text, "Xác minh") or contains(@text, "Choose how")]')
+            if verify_screen.wait(timeout=4.0):
+                status_signal.emit(emulator_name, "Màn hình xác minh...")
+                print(f"[{emulator_name}] Detected 'Verify it's you' screen")
+                
+                if recovery:
+                    # Click vào "Confirm your recovery email" / "Xác nhận email khôi phục"
+                    rec_option = d.xpath('//*[@text="Confirm your recovery email"] | //*[@text="Xác nhận email khôi phục"] | //*[contains(@text, "recovery email")]')
+                    if rec_option.wait(timeout=3.0):
+                        status_signal.emit(emulator_name, "Chọn xác minh Recovery Email...")
+                        rec_option.click()
+                        random_sleep(3, 5)
+                        
+                        # Nhập recovery email vào ô input (resource-id chính xác từ Google)
+                        rec_input = d.xpath('//*[@resource-id="knowledge-preregistered-email-response"]')
+                        if rec_input.wait(timeout=6.0):
+                            status_signal.emit(emulator_name, f"Nhập Recovery: {recovery[:15]}...")
+                            rec_input.click()
+                            random_sleep(0.3, 0.6)
+                            d.send_keys(recovery, clear=True)
+                            random_sleep(0.5, 1)
+                            d.press('enter')
+                            random_sleep(2, 4)
+                            
+                            # Click Next
+                            try:
+                                next_btn = d.xpath('//android.widget.Button[contains(@text, "Next") or contains(@text, "Tiếp theo") or contains(@text, "Tiếp")]')
+                                if next_btn.exists:
+                                    next_btn.click()
+                                    random_sleep(3, 5)
+                            except: pass
+                            
+                            print(f"[{emulator_name}] Recovery email entered: {recovery}")
+                        else:
+                            print(f"[{emulator_name}] Recovery input field (knowledge-preregistered-email-response) not found")
+                    else:
+                        print(f"[{emulator_name}] 'Confirm your recovery email' option not found on verify screen")
+                elif secret_2fa:
+                    # Nếu không có recovery nhưng có 2FA, thử tìm option "Get a verification code"
+                    code_option = d.xpath('//*[contains(@text, "Get a verification code") or contains(@text, "Nhận mã xác minh") or contains(@text, "verification code")]')
+                    if code_option.wait(timeout=3.0):
+                        code_option.click()
+                        random_sleep(3, 5)
+                else:
+                    print(f"[{emulator_name}] Verify screen but no recovery/2FA data available")
+        except Exception as e:
+            print(f"[{emulator_name}] Verify screen check error: {e}")
+
+        random_sleep(2, 3)
         if stop_check and stop_check(): return
 
         # Xử lý 2FA nếu có

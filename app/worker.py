@@ -111,6 +111,13 @@ class Worker(QObject):
 
                 # ── Mở ip.me trên Chrome để hiển thị IP trước khi chạy task ──
                 self._emit(f"{progress_rep} Checking IP (ip.me)...")
+                # Wake + unlock, mở Chrome và bỏ qua Setup trước khi check ip.me
+                from app.automation.chrome_utils import dismiss_chrome_setup, wake_and_unlock
+                wake_and_unlock(d, emulator_name=self.serial, status_signal=self.status_update)
+                d.app_start("com.android.chrome")
+                time.sleep(2)
+                dismiss_chrome_setup(d)
+                
                 d.shell('am start -a android.intent.action.VIEW -d "https://ip.me" com.android.chrome')
                 random_sleep(5, 7)
 
