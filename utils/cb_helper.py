@@ -133,10 +133,19 @@ class RealPhone:
 
     @staticmethod
     def remove_proxy(serial):
-        """Remove HTTP proxy settings from device."""
-        ADB.run(serial, "shell settings put global http_proxy :0")
+        """Remove HTTP proxy settings from device completely."""
+        # Xóa toàn bộ proxy settings để tránh WiFi bị dấu !
+        ADB.run(serial, 'shell settings put global http_proxy ""')
+        ADB.run(serial, "shell settings delete global http_proxy")
         ADB.run(serial, "shell settings delete global global_http_proxy_host")
         ADB.run(serial, "shell settings delete global global_http_proxy_port")
+        ADB.run(serial, "shell settings delete global global_http_proxy_exclusion_list")
+        ADB.run(serial, "shell settings delete global global_proxy_pac_url")
+        # Broadcast để Android cập nhật ngay lập tức
+        ADB.run(serial, "shell am broadcast -a android.intent.action.PROXY_CHANGE")
+        # Fallback: set lại bằng :0 rồi xóa (đảm bảo tương thích nhiều Android version)
+        ADB.run(serial, "shell settings put global http_proxy :0")
+        ADB.run(serial, "shell settings delete global http_proxy")
         ADB.run(serial, "shell am broadcast -a android.intent.action.PROXY_CHANGE")
 
     # ── App control ────────────────────────────
@@ -150,11 +159,55 @@ class RealPhone:
 
     # ── Text input ─────────────────────────────
     @staticmethod
+    def get_default_ime(serial):
+        """Lấy bàn phím mặc định hiện tại của thiết bị."""
+        result = ADB.run(serial, "shell settings get secure default_input_method")
+        if result and not result.startswith("ERROR") and result != "null":
+            return result.strip()
+        return None
+
+    @staticmethod
+    def restore_keyboard(serial):
+        """Khôi phục bàn phím về mặc định (không phải AdbIME)."""
+        current = ADB.run(serial, "shell settings get secure default_input_method")
+        if current and "adbkeyboard" in current.lower():
+            # Thử các bàn phím phổ biến trên Android
+            fallback_imes = [
+                "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME",  # Gboard
+                "com.samsung.android.honeyboard/.service.HoneyBoardService",  # Samsung
+                "com.android.inputmethod.latin/.LatinIME",  # AOSP
+                "com.swiftkey.swiftkey/com.touchtype.KeyboardService",  # SwiftKey
+                "com.oppo.ime/.ImeService",  # Oppo
+                "com.vivo.ime/.VivoIME",  # Vivo
+            ]
+            # Lấy danh sách IME đang bật trên máy
+            enabled = ADB.run(serial, "shell ime list -s")
+            if enabled and not enabled.startswith("ERROR"):
+                for ime in enabled.strip().splitlines():
+                    ime = ime.strip()
+                    if ime and "adbkeyboard" not in ime.lower():
+                        ADB.run(serial, f"shell ime set {ime}")
+                        print(f"[{serial}] Keyboard restored to: {ime}")
+                        return True
+            # Fallback: thử từng bàn phím phổ biến
+            for ime in fallback_imes:
+                result = ADB.run(serial, f"shell ime set {ime}")
+                if result and "selected" in result.lower():
+                    print(f"[{serial}] Keyboard restored to: {ime}")
+                    return True
+        return False
+
+    @staticmethod
     def send_text_vn(serial, text):
         """Send Vietnamese text via AdbIME broadcast."""
         encoded = str(base64.b64encode(text.encode('utf-8')))[2:-1]
+        # Lưu bàn phím hiện tại trước khi đổi
+        original_ime = RealPhone.get_default_ime(serial)
         ADB.run(serial, "shell ime set com.android.adbkeyboard/.AdbIME")
         ADB.run(serial, f"shell am broadcast -a ADB_INPUT_B64 --es msg {encoded}")
+        # Trả về bàn phím gốc
+        if original_ime and "adbkeyboard" not in original_ime.lower():
+            ADB.run(serial, f"shell ime set {original_ime}")
 
     # ── Connect WiFi ADB ───────────────────────
     @staticmethod

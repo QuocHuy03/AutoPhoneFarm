@@ -584,14 +584,38 @@ class MainApp(QMainWindow):
             self.updateDeviceStatus(serial, "Removing proxy...")
             def do_remove(s=serial):
                 RealPhone.remove_proxy(s)
+                # Xóa proxy khỏi config
+                if s in self.device_config:
+                    self.device_config[s]["proxy"] = ""
+                self.proxy_cell_update.emit(s, "None")
                 self.updateDeviceStatus(s, "Proxy Removed ✓")
-                for row, d in enumerate(self.devices):
-                    if d["serial"] == s:
-                        item = self.tableWidget.item(row, 3)
-                        if item:
-                            item.setText("None")
-                        break
             t = threading.Thread(target=do_remove, daemon=True)
+            t.start()
+
+    def resetToNormalSelected(self):
+        """Reset thiết bị về trạng thái bình thường: gỡ proxy, khôi phục bàn phím, kill app, về home."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, "Đang reset device...")
+            def do_reset(s=serial):
+                # 1. Gỡ proxy
+                RealPhone.remove_proxy(s)
+                if s in self.device_config:
+                    self.device_config[s]["proxy"] = ""
+                self.proxy_cell_update.emit(s, "None")
+                print(f"[{s}] Reset: Proxy removed")
+                # 2. Khôi phục bàn phím
+                RealPhone.restore_keyboard(s)
+                print(f"[{s}] Reset: Keyboard restored")
+                # 3. Kill Chrome
+                RealPhone.app_stop(s, "com.android.chrome")
+                # 4. Về Home
+                ADB.run(s, "shell input keyevent KEYCODE_HOME")
+                self.updateDeviceStatus(s, "Đã reset về device ✓")
+            t = threading.Thread(target=do_reset, daemon=True)
             t.start()
 
     def killAppsSelected(self):
@@ -1006,6 +1030,13 @@ class ButtonPanel(QWidget):
         grid.addWidget(self.reset3gBtn, 1, 2)
         grid.addWidget(self.rebootBtn, 1, 3)
 
+        # ── Row 2 ─────────────────────────────────────────────────
+        self.resetNormalBtn = QPushButton("⟲ Reset device")
+        self.resetNormalBtn.setStyleSheet(
+            "background-color: #94e2d5; color: #11111b; font-weight: bold; font-size: 13px; border-radius: 4px; padding: 8px;"
+        )
+        grid.addWidget(self.resetNormalBtn, 2, 0, 1, 4)  # span full row
+
         for col in range(4):
             grid.setColumnStretch(col, 1)
 
@@ -1047,6 +1078,7 @@ class ButtonPanel(QWidget):
         self.removeProxyBtn.clicked.connect(self.main_app.removeProxySelected)
         self.reset3gBtn.clicked.connect(self.main_app.reset3GSelected)
         self.rebootBtn.clicked.connect(self.main_app.rebootSelected)
+        self.resetNormalBtn.clicked.connect(self.main_app.resetToNormalSelected)
         
         self.startBtn.clicked.connect(lambda: self.main_app.startAutomation(mode="search"))
         self.startGmailBtn.clicked.connect(lambda: self.main_app.startAutomation(mode="login_gmail"))

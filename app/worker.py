@@ -174,4 +174,18 @@ class Worker(QObject):
             print(f"[{self.serial}] Error: {e}")
             self._emit(f"Error: {str(e)[:20]}")
         finally:
+            # ── Cleanup: Gỡ proxy + khôi phục bàn phím về ban đầu ──
+            try:
+                self._emit("Cleaning up...")
+                RealPhone.remove_proxy(self.serial)
+                self.proxy_update.emit(self.serial, "None")
+                print(f"[{self.serial}] Proxy removed (cleanup)")
+            except Exception as cleanup_err:
+                print(f"[{self.serial}] Proxy cleanup error: {cleanup_err}")
+            try:
+                RealPhone.restore_keyboard(self.serial)
+                print(f"[{self.serial}] Keyboard restored (cleanup)")
+            except Exception as kb_err:
+                print(f"[{self.serial}] Keyboard cleanup error: {kb_err}")
+            self._emit("Cleanup Done")
             self.finished.emit()
