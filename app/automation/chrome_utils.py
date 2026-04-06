@@ -13,7 +13,9 @@ def _wait(d, selector, timeout=2, by="resource-id"):
     return None
 
 def dismiss_chrome_setup(d):
-    """Bỏ qua nhanh các màn hình chào mừng, Got it, và xin quyền thông báo của Chrome"""
+    """Bỏ qua nhanh các màn hình chào mừng, Xem thêm x2, Got it, và xin quyền thông báo của Chrome"""
+    from app.automation.anti_detect import random_sleep
+
     # 1. Use without an account (Setup)
     el_dismiss = _wait(d, RID_DISMISS, timeout=2)
     if el_dismiss: 
@@ -27,16 +29,51 @@ def dismiss_chrome_setup(d):
                     break
             except: pass
 
-    # 2. Ack button (Got it)
-    el_ack = _wait(d, RID_ACK, timeout=1.5)
+    random_sleep(1.0, 2.0)
+
+    # 2. "Xem thêm" / "More" — cần bấm 2 lần mới hiện nút Got it
+    MORE_TEXTS = ["Xem thêm", "More"]
+    for click_num in range(2):
+        clicked_more = False
+        for txt in MORE_TEXTS:
+            try:
+                el = d(textContains=txt)
+                if el.wait(timeout=3):
+                    el.click()
+                    clicked_more = True
+                    print(f"[Chrome Setup] Clicked '{txt}' (lần {click_num + 1}/2)")
+                    break
+            except:
+                pass
+        if not clicked_more:
+            # Thử tìm bằng resource-id nếu text không match
+            try:
+                el = d(resourceId="com.android.chrome:id/more_button")
+                if el.wait(timeout=1.5):
+                    el.click()
+                    clicked_more = True
+                    print(f"[Chrome Setup] Clicked more_button (lần {click_num + 1}/2)")
+            except:
+                pass
+        if clicked_more:
+            random_sleep(1.0, 2.0)
+        else:
+            print(f"[Chrome Setup] Không tìm thấy nút Xem thêm/More (lần {click_num + 1}/2)")
+            random_sleep(0.5, 1.0)
+
+    random_sleep(0.5, 1.0)
+
+    # 3. Ack button (Got it) — hiện ra sau khi bấm Xem thêm 2 lần
+    el_ack = _wait(d, RID_ACK, timeout=3)
     if el_ack: 
         el_ack.click()
     else:
         for txt in ["Got it", "Tôi hiểu", "Tiếp tục", "OK"]:
             try:
                 el = d(text=txt)
-                if el.wait(timeout=0.5):
+                if el.wait(timeout=1.0):
                     el.click()
+                    print(f"[Chrome Setup] Clicked '{txt}'")
                     break
             except: pass
     
@@ -48,6 +85,28 @@ def dismiss_chrome_setup(d):
                 el_perm.click()
                 break
     except: pass
+
+def dismiss_location_popup(d, emulator_name=""):
+    """
+    Dismiss popup hỏi vị trí của Google Search:
+    'Bạn có muốn xem kết quả ở gần vị trí của mình hơn không?'
+    Bấm 'Để sau' / 'Not now' / 'No thanks' nếu có.
+    """
+    DISMISS_LOCATION_TEXTS = [
+        "Để sau",       # VI
+        "Not now",      # EN
+        "No thanks",    # EN variant
+    ]
+    try:
+        for txt in DISMISS_LOCATION_TEXTS:
+            el = d(text=txt)
+            if el.wait(timeout=1.5):
+                el.click()
+                print(f"[{emulator_name}] Dismissed location popup: '{txt}'")
+                return True
+    except Exception as e:
+        print(f"[{emulator_name}] Location popup check error: {e}")
+    return False
 
 def wake_and_unlock(d, emulator_name="", status_signal=None):
     """Bật sáng màn hình và vuốt mở khóa (nếu dùng swipe lướt lên)"""

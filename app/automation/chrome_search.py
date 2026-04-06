@@ -49,14 +49,10 @@ def verify_ip_in_chrome(d, status_signal, emulator_name, expected_proxy_ip=None)
         d.app_start(app_pkg, use_monkey=False)
         random_sleep(2.5, 4.0)
 
-        # Bỏ qua màn hình đăng nhập / ack nếu có
+        # Bỏ qua màn hình đăng nhập / xem thêm / ack nếu có
         try:
-            if _wait(d, RID_DISMISS, timeout=2):
-                d(resourceId=RID_DISMISS).click_exists(timeout=1)
-                random_sleep(0.3, 0.6)
-            if _wait(d, RID_ACK, timeout=1.5):
-                d(resourceId=RID_ACK).click_exists(timeout=1)
-                random_sleep(0.3, 0.6)
+            from app.automation.chrome_utils import dismiss_chrome_setup
+            dismiss_chrome_setup(d)
         except Exception:
             pass
 
@@ -332,6 +328,10 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
 
                 if proxy_string:
                     handle_proxy_auth(d, proxy_string, emulator_name, status_signal)
+
+                # 5b. Dismiss popup hỏi vị trí nếu có ("Để sau" / "Not now")
+                from app.automation.chrome_utils import dismiss_location_popup
+                dismiss_location_popup(d, emulator_name)
 
                 # 6. Xác nhận có quảng cáo không (Chờ tối đa 10s cho web tải)
                 status_signal.emit(emulator_name, f"{progress} Waiting for results...")
