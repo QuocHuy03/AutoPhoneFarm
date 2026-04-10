@@ -13,78 +13,152 @@ def _wait(d, selector, timeout=2, by="resource-id"):
     return None
 
 def dismiss_chrome_setup(d):
-    """Bỏ qua nhanh các màn hình chào mừng, Xem thêm x2, Got it, và xin quyền thông báo của Chrome"""
+    """
+    Bỏ qua các màn hình chào mừng Chrome.
+    Có 2 loại Chrome khác nhau:
+      - Flow A (Chrome mới): Welcome → Accept & continue → Turn on sync? → No thanks
+      - Flow B (Chrome cũ): Use without an account → More x2 → Got it
+    Sau đó cả 2 flow đều check Notification prompt.
+    """
     from app.automation.anti_detect import random_sleep
 
-    # 1. Use without an account (Setup)
-    el_dismiss = _wait(d, RID_DISMISS, timeout=2)
-    if el_dismiss: 
-        el_dismiss.click()
-    else:
-        for txt in ["Use without an account", "Sử dụng mà không cần tài khoản"]:
-            try:
-                el = d(text=txt)
-                if el.wait(timeout=0.5):
-                    el.click()
-                    break
-            except: pass
+    used_flow_a = False
 
-    random_sleep(1.0, 2.0)
-
-    # 2. "Xem thêm" / "More" — cần bấm 2 lần mới hiện nút Got it
-    MORE_TEXTS = ["Xem thêm", "More"]
-    for click_num in range(2):
-        clicked_more = False
-        for txt in MORE_TEXTS:
-            try:
-                el = d(textContains=txt)
-                if el.wait(timeout=3):
-                    el.click()
-                    clicked_more = True
-                    print(f"[Chrome Setup] Clicked '{txt}' (lần {click_num + 1}/2)")
-                    break
-            except:
-                pass
-        if not clicked_more:
-            # Thử tìm bằng resource-id nếu text không match
-            try:
-                el = d(resourceId="com.android.chrome:id/more_button")
-                if el.wait(timeout=1.5):
-                    el.click()
-                    clicked_more = True
-                    print(f"[Chrome Setup] Clicked more_button (lần {click_num + 1}/2)")
-            except:
-                pass
-        if clicked_more:
-            random_sleep(1.0, 2.0)
+    # ── FLOW A: "Welcome to Chrome" → Accept & continue ──────────────
+    ACCEPT_TEXTS = [
+        "Accept & continue",           # EN
+        "Accept and continue",          # EN variant
+        "Chấp nhận và tiếp tục",        # VI
+        "Đồng ý và tiếp tục",           # VI variant
+    ]
+    try:
+        # Thử resource-id trước
+        el_accept = _wait(d, "com.android.chrome:id/terms_accept", timeout=3)
+        if el_accept:
+            el_accept.click()
+            used_flow_a = True
+            print("[Chrome Setup] Flow A: Clicked 'Accept & continue' (resource-id)")
+            random_sleep(1.5, 2.5)
         else:
-            print(f"[Chrome Setup] Không tìm thấy nút Xem thêm/More (lần {click_num + 1}/2)")
-            random_sleep(0.5, 1.0)
+            for txt in ACCEPT_TEXTS:
+                try:
+                    el = d(textContains=txt)
+                    if el.wait(timeout=1.0):
+                        el.click()
+                        used_flow_a = True
+                        print(f"[Chrome Setup] Flow A: Clicked '{txt}'")
+                        random_sleep(1.5, 2.5)
+                        break
+                except:
+                    pass
+    except Exception as e:
+        print(f"[Chrome Setup] Accept & continue check error: {e}")
 
-    random_sleep(0.5, 1.0)
+    # Flow A tiếp: "Turn on sync?" → No thanks
+    if used_flow_a:
+        SYNC_DECLINE_TEXTS = [
+            "No thanks",             # EN
+            "Không, cảm ơn",        # VI
+            "No, thanks",           # EN variant
+        ]
+        try:
+            el_no_sync = _wait(d, "com.android.chrome:id/negative_button", timeout=3)
+            if el_no_sync:
+                el_no_sync.click()
+                print("[Chrome Setup] Flow A: Clicked 'No thanks' for sync (resource-id)")
+                random_sleep(1.5, 2.5)
+            else:
+                for txt in SYNC_DECLINE_TEXTS:
+                    try:
+                        el = d(textContains=txt)
+                        if el.wait(timeout=1.0):
+                            el.click()
+                            print(f"[Chrome Setup] Flow A: Clicked '{txt}' for sync")
+                            random_sleep(1.5, 2.5)
+                            break
+                    except:
+                        pass
+        except Exception as e:
+            print(f"[Chrome Setup] Turn on sync check error: {e}")
 
-    # 3. Ack button (Got it) — hiện ra sau khi bấm Xem thêm 2 lần
-    el_ack = _wait(d, RID_ACK, timeout=3)
-    if el_ack: 
-        el_ack.click()
-    else:
-        for txt in ["Got it", "Tôi hiểu", "Tiếp tục", "OK"]:
-            try:
-                el = d(text=txt)
-                if el.wait(timeout=1.0):
-                    el.click()
-                    print(f"[Chrome Setup] Clicked '{txt}'")
-                    break
-            except: pass
-    
-    # 3. Notification prompt (Android 13+)
+        print("[Chrome Setup] Flow A done → skip Flow B")
+
+    # ── FLOW B: Chrome cũ — chỉ chạy nếu KHÔNG phải Flow A ──────────
+    if not used_flow_a:
+        print("[Chrome Setup] Using Flow B (old Chrome)")
+
+        # B1. Use without an account
+        el_dismiss = _wait(d, RID_DISMISS, timeout=2)
+        if el_dismiss:
+            el_dismiss.click()
+        else:
+            for txt in ["Use without an account", "Sử dụng mà không cần tài khoản"]:
+                try:
+                    el = d(text=txt)
+                    if el.wait(timeout=0.5):
+                        el.click()
+                        break
+                except:
+                    pass
+
+        random_sleep(1.0, 2.0)
+
+        # B2. "Xem thêm" / "More" — cần bấm 2 lần mới hiện nút Got it
+        MORE_TEXTS = ["Xem thêm", "More"]
+        for click_num in range(2):
+            clicked_more = False
+            for txt in MORE_TEXTS:
+                try:
+                    el = d(textContains=txt)
+                    if el.wait(timeout=3):
+                        el.click()
+                        clicked_more = True
+                        print(f"[Chrome Setup] Clicked '{txt}' (lần {click_num + 1}/2)")
+                        break
+                except:
+                    pass
+            if not clicked_more:
+                try:
+                    el = d(resourceId="com.android.chrome:id/more_button")
+                    if el.wait(timeout=1.5):
+                        el.click()
+                        clicked_more = True
+                        print(f"[Chrome Setup] Clicked more_button (lần {click_num + 1}/2)")
+                except:
+                    pass
+            if clicked_more:
+                random_sleep(1.0, 2.0)
+            else:
+                print(f"[Chrome Setup] Không tìm thấy nút Xem thêm/More (lần {click_num + 1}/2)")
+                random_sleep(0.5, 1.0)
+
+        random_sleep(0.5, 1.0)
+
+        # B3. Ack button (Got it)
+        el_ack = _wait(d, RID_ACK, timeout=3)
+        if el_ack:
+            el_ack.click()
+        else:
+            for txt in ["Got it", "Tôi hiểu", "Tiếp tục", "OK"]:
+                try:
+                    el = d(text=txt)
+                    if el.wait(timeout=1.0):
+                        el.click()
+                        print(f"[Chrome Setup] Clicked '{txt}'")
+                        break
+                except:
+                    pass
+
+    # ── CHUNG: Notification prompt (Android 13+) ─────────────────────
     try:
         for txt in ["Không cho phép", "Don't allow", "Từ chối", "Deny"]:
             el_perm = d(text=txt)
             if el_perm.wait(timeout=0.5):
                 el_perm.click()
+                print(f"[Chrome Setup] Dismissed notification: '{txt}'")
                 break
-    except: pass
+    except:
+        pass
 
 def dismiss_location_popup(d, emulator_name=""):
     """
