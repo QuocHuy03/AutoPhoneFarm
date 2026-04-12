@@ -1,3 +1,4 @@
+import time
 import uiautomator2 as u2
 
 RID_DISMISS  = "com.android.chrome:id/signin_fre_dismiss_button"   # "Use without an account"
@@ -240,24 +241,42 @@ def dismiss_ad_privacy(d):
 
 def dismiss_location_popup(d, emulator_name=""):
     """
-    Dismiss popup hỏi vị trí của Google Search:
-    'Bạn có muốn xem kết quả ở gần vị trí của mình hơn không?'
-    Bấm 'Để sau' / 'Not now' / 'No thanks' nếu có.
+    Xử lý 2 loại popup vị trí của Chrome / Google Search:
+      A. Chrome geolocation permission ('www.google.com muốn sử dụng thông tin vị trí')
+         → BẤM 'Cho phép lần này' để Google nhận được fake GPS từ Lexa.
+      B. Google Search 'Bạn có muốn xem kết quả ở gần vị trí của mình hơn không?'
+         → BẤM 'Để sau' (đã grant geolocation rồi nên không cần popup này nữa).
     """
-    DISMISS_LOCATION_TEXTS = [
-        "Để sau",       # VI
-        "Not now",      # EN
-        "No thanks",    # EN variant
+    ALLOW_GEO_TEXTS = [
+        "Cho phép lần này",
+        "Cho phép mỗi khi truy cập trang web",
+        "Allow this time",
+        "Allow while using the app",
+        "While using the app",
+        "Allow",
+    ]
+    DISMISS_NEAR_TEXTS = [
+        "Để sau",
+        "Not now",
+        "No thanks",
     ]
     try:
-        for txt in DISMISS_LOCATION_TEXTS:
+        for txt in ALLOW_GEO_TEXTS:
             el = d(text=txt)
-            if el.wait(timeout=1.5):
+            if el.wait(timeout=1.2):
                 el.click()
-                print(f"[{emulator_name}] Dismissed location popup: '{txt}'")
+                print(f"[{emulator_name}] Allowed Chrome geolocation: '{txt}'")
+                time.sleep(0.6)
+                break
+
+        for txt in DISMISS_NEAR_TEXTS:
+            el = d(text=txt)
+            if el.wait(timeout=1.0):
+                el.click()
+                print(f"[{emulator_name}] Dismissed 'near you' popup: '{txt}'")
                 return True
     except Exception as e:
-        print(f"[{emulator_name}] Location popup check error: {e}")
+        print(f"[{emulator_name}] Location popup handle error: {e}")
     return False
 
 def wake_and_unlock(d, emulator_name="", status_signal=None):

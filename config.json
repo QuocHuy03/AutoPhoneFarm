@@ -7,6 +7,7 @@
     "reset_3g": true,
     "reset_3g_wait": "8",
     "clear_chrome": false,
+    "gps_use_random": false,
     "gmail_list": "hoofqthais@gmail.com|h3BPmhRMYUj|onm7ito2fhel3sfhzdvpjxphrtieqkgr",
     "device_config": {
         "RF8XC0GJ8GN": {

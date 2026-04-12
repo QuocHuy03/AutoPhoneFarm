@@ -90,6 +90,7 @@ class MainApp(QMainWindow):
         self.reset_3g = False
         self.reset_3g_wait = "8"
         self.clear_chrome = True
+        self.gps_use_random = False
         self.gmail_list = ""
         self.device_config = {}
 
@@ -105,6 +106,7 @@ class MainApp(QMainWindow):
                 self.reset_3g = cfg.get("reset_3g", False)
                 self.reset_3g_wait = cfg.get("reset_3g_wait", "8")
                 self.clear_chrome = cfg.get("clear_chrome", True)
+                self.gps_use_random = cfg.get("gps_use_random", False)
                 self.gmail_list = cfg.get("gmail_list", "")
                 self.device_config = cfg.get("device_config", {})
             except Exception:
@@ -122,6 +124,7 @@ class MainApp(QMainWindow):
             "reset_3g": self.reset3gCb.isChecked() if hasattr(self, 'reset3gCb') else self.reset_3g,
             "reset_3g_wait": self.reset3gWaitInput.text() if hasattr(self, 'reset3gWaitInput') else self.reset_3g_wait,
             "clear_chrome": self.clearChromeCb.isChecked() if hasattr(self, 'clearChromeCb') else self.clear_chrome,
+            "gps_use_random": self.gpsRandomCb.isChecked() if hasattr(self, 'gpsRandomCb') else self.gps_use_random,
             "gmail_list": self.gmailInputArea.toPlainText() if hasattr(self, 'gmailInputArea') else self.gmail_list,
             "device_config": self._getDeviceConfigs(),
         }
@@ -358,6 +361,23 @@ class MainApp(QMainWindow):
         self.clearChromeCb.setChecked(bool(self.clear_chrome))
         clearLayout.addRow(QLabel("Click Ads:"), self.clearChromeCb)
         layout.addWidget(clearGroup)
+
+        # ── GPS Mode ─────────────────────────────────────────────────
+        gpsGroup = QGroupBox("Fake GPS (Lexa)")
+        gpsLayout = QFormLayout()
+        gpsGroup.setLayout(gpsLayout)
+        self.gpsRandomCb = QCheckBox("Dùng toạ độ random từ gps_coords.txt (bỏ tick = theo IP của proxy)")
+        self.gpsRandomCb.setChecked(bool(self.gps_use_random))
+        gpsLayout.addRow(QLabel("Chế độ:"), self.gpsRandomCb)
+
+        reloadCoordsBtn = QPushButton("↻ Reload gps_coords.txt")
+        reloadCoordsBtn.setFixedWidth(200)
+        reloadCoordsBtn.clicked.connect(self.reloadGpsCoordsFile)
+        gpsLayout.addRow(QLabel("Toạ độ:"), reloadCoordsBtn)
+        gpsLayout.addRow(QLabel("Lưu ý:"), QLabel(
+            "Khi bật random: mỗi phone sẽ random 1 toạ độ riêng từ file → đa dạng vị trí."
+        ))
+        layout.addWidget(gpsGroup)
 
         # ── Nút Lưu Cài Đặt ─────────────────────────────────────────
         saveBtnLayout = QHBoxLayout()
@@ -716,7 +736,8 @@ class MainApp(QMainWindow):
         if not os.path.isdir(apk_folder):
             os.makedirs(apk_folder, exist_ok=True)
 
-        apk_files = [f for f in os.listdir(apk_folder) if f.lower().endswith(".apk")]
+        apk_files = [f for f in os.listdir(apk_folder)
+                     if f.lower().endswith((".apk", ".apkm", ".xapk", ".apks"))]
         if not apk_files:
             QMessageBox.warning(
                 self, "Folder APK trống",
@@ -740,20 +761,35 @@ class MainApp(QMainWindow):
                 ok_count = 0
                 skip_count = 0
                 fail_count = 0
+                installed_lexa = False
                 for path, pkg in infos:
                     try:
                         # Đã cài rồi → skip
                         if pkg and RealPhone.is_package_installed(s, pkg):
                             skip_count += 1
+                            # Vẫn re-grant quyền cho Lexa nếu đã cài (idempotent)
+                            if pkg == "com.lexa.fakegps":
+                                installed_lexa = True
                             print(f"[{s}] Skip {os.path.basename(path)} (đã cài: {pkg})")
                             continue
                         if RealPhone.install_apk(s, path):
                             ok_count += 1
+                            if pkg == "com.lexa.fakegps":
+                                installed_lexa = True
                         else:
                             fail_count += 1
                     except Exception as e:
                         fail_count += 1
                         print(f"[{s}] Install {path} err: {e}")
+
+                # Auto setup Lexa mock location nếu vừa cài hoặc đã có
+                if installed_lexa:
+                    try:
+                        from app.automation.gps_helper import grant_mock_location
+                        grant_mock_location(s)
+                        print(f"[{s}] Lexa mock location granted")
+                    except Exception as e:
+                        print(f"[{s}] Lexa grant err: {e}")
 
                 total = len(infos)
                 if fail_count == 0:
@@ -797,6 +833,100 @@ class MainApp(QMainWindow):
                 t = threading.Thread(target=do_grant, daemon=True)
                 t.start()
                 
+    def _currentGpsMode(self):
+        """Đọc global checkbox 'Dùng toạ độ random' từ Setting tab."""
+        if hasattr(self, 'gpsRandomCb') and self.gpsRandomCb.isChecked():
+            return "random_file"
+        return "ip"
+
+    def syncGpsByIpSelected(self):
+        """
+        Sync fake GPS theo chế độ global trong Setting:
+          - tick 'Dùng toạ độ random': random 1 toạ độ từ gps_coords.txt cho từng phone
+          - không tick: lookup IP của proxy → set GPS theo IP
+        """
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+
+        mode = self._currentGpsMode()
+
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            cfg = self.device_config.get(serial, {})
+            proxy = cfg.get("proxy", "")
+
+            if mode == "ip" and not proxy:
+                self.updateDeviceStatus(serial, "GPS skip: chưa có proxy (mode=IP)")
+                continue
+
+            label = "Random từ file..." if mode == "random_file" else "Lookup IP location..."
+            self.updateDeviceStatus(serial, label)
+
+            def do_sync(s=serial, p=proxy, m=mode):
+                from app.automation.gps_helper import setup_fake_gps_smart
+                ok, loc = setup_fake_gps_smart(s, p, gps_mode=m)
+                if ok and loc:
+                    src = "🎲" if m == "random_file" else "📍"
+                    self.updateDeviceStatus(
+                        s, f"{src} GPS ✓ {loc.get('city','?')}, {loc.get('country','?')}"
+                    )
+                elif loc:
+                    self.updateDeviceStatus(s, "GPS lỗi (cài Lexa? bật mock?)")
+                else:
+                    self.updateDeviceStatus(s, "GPS skip: lookup IP/coords fail")
+            t = threading.Thread(target=do_sync, daemon=True)
+            t.start()
+
+    def reloadGpsCoordsFile(self):
+        """Reload file gps_coords.txt sau khi user sửa."""
+        from app.automation.gps_helper import reload_coords_file
+        coords = reload_coords_file()
+        QMessageBox.information(
+            self, "Reload toạ độ",
+            f"Đã load lại {len(coords)} toạ độ từ gps_coords.txt"
+        )
+
+    def setGpsManualSelected(self):
+        """Set fake GPS thủ công theo lat,lng do user nhập."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+
+        dlg = ManualGpsDialog(parent=self)
+        if dlg.exec_() != QDialog.Accepted:
+            return
+
+        lat, lon = dlg.getCoords()
+        if lat is None or lon is None:
+            QMessageBox.warning(self, "Lỗi", "Tọa độ không hợp lệ. Format: lat,lng (vd: 21.0285,105.8542)")
+            return
+
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, f"Set GPS {lat},{lon}...")
+            def do_set(s=serial, la=lat, lo=lon):
+                try:
+                    import uiautomator2 as u2
+                    from app.automation.gps_helper import (
+                        is_lexa_installed, grant_mock_location, set_fake_location
+                    )
+                    d = u2.connect(s)
+                    if not is_lexa_installed(d):
+                        self.updateDeviceStatus(s, "❌ Chưa cài Lexa")
+                        return
+                    grant_mock_location(s)
+                    ok = set_fake_location(d, la, lo)
+                    if ok:
+                        self.updateDeviceStatus(s, f"📍 GPS ✓ {la},{lo}")
+                    else:
+                        self.updateDeviceStatus(s, "GPS lỗi - check log")
+                except Exception as e:
+                    self.updateDeviceStatus(s, f"GPS err: {str(e)[:30]}")
+                    print(f"[{s}] Manual GPS err: {e}")
+            t = threading.Thread(target=do_set, daemon=True)
+            t.start()
+
     def clearGoogleServicesSelected(self):
         """Clear cache and force stop Google Play Services & Vending on selected devices."""
         if not self.selected_devices:
@@ -900,9 +1030,13 @@ class MainApp(QMainWindow):
                 self.device_config[serial]["proxy"] = proxy_val
                 self.device_config[serial]["proxy_type"] = proxy_type
 
-                # Áp dụng proxy: smart (Postern → fallback system)
-                def do_set_proxy(s=serial, p=proxy_val, pt=proxy_type):
+                # Áp dụng proxy: smart (Postern → fallback system) + sync GPS theo global mode (Setting tab)
+                gps_mode = self._currentGpsMode()
+                def do_set_proxy(s=serial, p=proxy_val, pt=proxy_type, m=gps_mode):
                     from app.automation.postern_helper import smart_set_proxy
+                    from app.automation.gps_helper import setup_fake_gps_smart
+
+                    # 1. Set proxy
                     ok, method = smart_set_proxy(
                         s, p, pt,
                         status_callback=lambda msg: self.updateDeviceStatus(s, msg)
@@ -910,9 +1044,24 @@ class MainApp(QMainWindow):
                     if ok:
                         tag = "Postern" if method == "postern" else "Sys"
                         self.proxy_cell_update.emit(s, f"[{tag}·{pt.upper()}] {p}")
-                        self.updateDeviceStatus(s, f"Proxy ✓ ({method}) [{pt.upper()}]")
+                        self.updateDeviceStatus(s, f"Proxy ✓ ({method})")
                     else:
                         self.updateDeviceStatus(s, "Proxy lỗi")
+                        return
+
+                    # 2. Sync fake GPS theo gps_mode (ip / random_file)
+                    label = "Random từ file..." if m == "random_file" else "Sync GPS theo IP..."
+                    self.updateDeviceStatus(s, label)
+                    gps_ok, loc = setup_fake_gps_smart(s, p, gps_mode=m)
+                    if gps_ok and loc:
+                        src = "🎲" if m == "random_file" else "✓"
+                        self.updateDeviceStatus(
+                            s, f"{src} Proxy+GPS ({loc.get('city','?')}, {loc.get('country','?')})"
+                        )
+                    elif loc:
+                        self.updateDeviceStatus(s, f"Proxy ✓, GPS lỗi (cài Lexa?)")
+                    else:
+                        self.updateDeviceStatus(s, "Proxy ✓, GPS skip (lookup fail)")
 
                 t = threading.Thread(target=do_set_proxy, daemon=True)
                 t.start()
@@ -1146,11 +1295,24 @@ class ButtonPanel(QWidget):
         grid.addWidget(self.rebootBtn, 1, 3)
 
         # ── Row 2 ─────────────────────────────────────────────────
+        self.syncGpsBtn = QPushButton("📍 Sync GPS (theo mode)")
+        self.syncGpsBtn.setStyleSheet(
+            "background-color: #f9e2af; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
+        )
+        grid.addWidget(self.syncGpsBtn, 2, 0, 1, 2)
+
+        self.manualGpsBtn = QPushButton("🎯 Set GPS thủ công")
+        self.manualGpsBtn.setStyleSheet(
+            "background-color: #fab387; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
+        )
+        grid.addWidget(self.manualGpsBtn, 2, 2, 1, 2)
+
+        # ── Row 3 ─────────────────────────────────────────────────
         self.resetNormalBtn = QPushButton("⟲ Reset device")
         self.resetNormalBtn.setStyleSheet(
             "background-color: #94e2d5; color: #11111b; font-weight: bold; font-size: 13px; border-radius: 4px; padding: 8px;"
         )
-        grid.addWidget(self.resetNormalBtn, 2, 0, 1, 4)  # span full row
+        grid.addWidget(self.resetNormalBtn, 3, 0, 1, 4)
 
         for col in range(4):
             grid.setColumnStretch(col, 1)
@@ -1194,6 +1356,8 @@ class ButtonPanel(QWidget):
         self.reset3gBtn.clicked.connect(self.main_app.reset3GSelected)
         self.rebootBtn.clicked.connect(self.main_app.rebootSelected)
         self.resetNormalBtn.clicked.connect(self.main_app.resetToNormalSelected)
+        self.syncGpsBtn.clicked.connect(self.main_app.syncGpsByIpSelected)
+        self.manualGpsBtn.clicked.connect(self.main_app.setGpsManualSelected)
         
         self.startBtn.clicked.connect(lambda: self.main_app.startAutomation(mode="search"))
         self.startGmailBtn.clicked.connect(lambda: self.main_app.startAutomation(mode="login_gmail"))
@@ -1470,3 +1634,102 @@ class BulkProxyDialog(QDialog):
         if not text:
             return []
         return [line.strip() for line in text.split("\n") if line.strip()]
+
+
+class ManualGpsDialog(QDialog):
+    """Dialog nhập tay lat,lng để set fake GPS."""
+
+    PRESETS = {
+        "Hà Nội":     (21.0285, 105.8542),
+        "TP.HCM":     (10.7769, 106.7009),
+        "Đà Nẵng":    (16.0544, 108.2022),
+        "Hải Phòng":  (20.8449, 106.6881),
+        "Cần Thơ":    (10.0452, 105.7469),
+        "Bắc Ninh":   (21.1861, 106.0763),
+        "Nha Trang":  (12.2388, 109.1967),
+    }
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Set GPS thủ công")
+        self.setMinimumWidth(420)
+        self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(12)
+        layout.setContentsMargins(18, 18, 18, 14)
+
+        info = QLabel("Nhập tọa độ GPS giả cho các thiết bị đã chọn:")
+        layout.addWidget(info)
+
+        # Preset combo
+        presetLayout = QHBoxLayout()
+        presetLayout.addWidget(QLabel("Preset:"))
+        self.presetCombo = QComboBox()
+        self.presetCombo.addItem("-- Chọn thành phố --", None)
+        for name, (lat, lon) in self.PRESETS.items():
+            self.presetCombo.addItem(f"{name} ({lat}, {lon})", (lat, lon))
+        self.presetCombo.currentIndexChanged.connect(self._onPresetChange)
+        presetLayout.addWidget(self.presetCombo)
+        layout.addLayout(presetLayout)
+
+        # Coords input
+        form = QFormLayout()
+        self.coordInput = QLineEdit()
+        self.coordInput.setPlaceholderText("21.0285,105.8542  (hoặc 21.0285 105.8542)")
+        form.addRow(QLabel("lat,lng:"), self.coordInput)
+        layout.addLayout(form)
+
+        hint = QLabel(
+            "💡 Lấy tọa độ: Google Maps → click chuột phải → click vào tọa độ để copy"
+        )
+        hint.setStyleSheet("color: #a6adc8; font-size: 11px;")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        # Buttons
+        btnBox = QHBoxLayout()
+        btnBox.addStretch()
+        self.okBtn = QPushButton("Set GPS")
+        self.okBtn.setDefault(True)
+        self.okBtn.setStyleSheet("background-color: #f9e2af; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px 16px;")
+        self.cancelBtn = QPushButton("Hủy")
+        self.cancelBtn.setObjectName("dangerBtn")
+        btnBox.addWidget(self.okBtn)
+        btnBox.addWidget(self.cancelBtn)
+        layout.addLayout(btnBox)
+
+        self.okBtn.clicked.connect(self.accept)
+        self.cancelBtn.clicked.connect(self.reject)
+
+        self.setStyleSheet(parent.styleSheet() if parent else "")
+
+    def _onPresetChange(self, index):
+        data = self.presetCombo.itemData(index)
+        if data:
+            lat, lon = data
+            self.coordInput.setText(f"{lat},{lon}")
+
+    def getCoords(self):
+        """Parse input → (lat, lng) hoặc (None, None) nếu invalid."""
+        text = self.coordInput.text().strip()
+        if not text:
+            return None, None
+        # Hỗ trợ "lat,lng" hoặc "lat lng" hoặc "lat;lng"
+        for sep in [",", ";", " ", "\t"]:
+            if sep in text:
+                parts = text.split(sep)
+                break
+        else:
+            return None, None
+        parts = [p.strip() for p in parts if p.strip()]
+        if len(parts) < 2:
+            return None, None
+        try:
+            lat = float(parts[0])
+            lon = float(parts[1])
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                return None, None
+            return lat, lon
+        except ValueError:
+            return None, None

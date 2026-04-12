@@ -337,10 +337,62 @@ class RealPhone:
 
     @staticmethod
     def install_apk(serial, apk_path):
-        """Install an APK to the device."""
-        # -g grants all permissions during install
-        result = ADB.run_global(f'adb -s {serial} install -g "{apk_path}"')
-        return "Success" in result
+        """
+        Install APK to device. Hỗ trợ:
+          - .apk thường: adb install
+          - .apkm (APKMirror bundle), .xapk, .apks: extract → install-multiple
+        """
+        ext = os.path.splitext(apk_path)[1].lower()
+
+        if ext == ".apk":
+            result = ADB.run_global(f'adb -s {serial} install -g -r "{apk_path}"')
+            return "Success" in result
+
+        if ext in (".apkm", ".xapk", ".apks"):
+            return RealPhone._install_split_apks(serial, apk_path)
+
+        return False
+
+    @staticmethod
+    def _install_split_apks(serial, bundle_path):
+        """Extract bundle APK (.apkm/.xapk/.apks) và cài qua install-multiple."""
+        import zipfile
+        import tempfile
+        import shutil
+
+        tmpdir = tempfile.mkdtemp(prefix="apkm_")
+        try:
+            with zipfile.ZipFile(bundle_path, 'r') as zf:
+                # Extract chỉ các file .apk
+                apk_members = [m for m in zf.namelist() if m.lower().endswith(".apk")]
+                if not apk_members:
+                    print(f"[install] {bundle_path}: không có .apk bên trong")
+                    return False
+                for m in apk_members:
+                    zf.extract(m, tmpdir)
+
+            extracted_apks = []
+            for root, _, files in os.walk(tmpdir):
+                for f in files:
+                    if f.lower().endswith(".apk"):
+                        extracted_apks.append(os.path.join(root, f))
+
+            if not extracted_apks:
+                return False
+
+            # Build adb install-multiple command
+            apk_args = " ".join(f'"{p}"' for p in extracted_apks)
+            cmd = f'adb -s {serial} install-multiple -g -r {apk_args}'
+            result = ADB.run_global(cmd, timeout=120)
+            return "Success" in result
+        except Exception as e:
+            print(f"[install] Bundle err {bundle_path}: {e}")
+            return False
+        finally:
+            try:
+                shutil.rmtree(tmpdir, ignore_errors=True)
+            except Exception:
+                pass
 
     @staticmethod
     def is_package_installed(serial, package):
@@ -354,23 +406,38 @@ class RealPhone:
     @staticmethod
     def get_apk_package_name(apk_path):
         """
-        Lấy package name từ file APK.
-        Thử aapt trước (nếu có), fallback dùng filename mapping cho các app phổ biến.
+        Lấy package name từ file APK / .apkm / .xapk.
+        Strategy:
+          1. Filename pattern: APKMirror đặt tên 'com.xxx.yyy_version_...'
+          2. Mapping keyword cho các app phổ biến
+          3. aapt (nếu cài)
         """
-        # Mapping các APK phổ biến theo keyword trong tên file
+        fname = os.path.basename(apk_path)
+        fname_lower = fname.lower()
+
+        # Strategy 1: APKMirror filename bắt đầu bằng package name
+        # vd: com.lexa.fakegps_2.1.2-2102_4dpi_14lang_xxx.apkm
+        first_part = fname.split("_")[0]
+        if "." in first_part and first_part.replace(".", "").replace("-", "").isalnum():
+            # Check format: chứa ít nhất 2 dấu chấm (com.xxx.yyy)
+            if first_part.count(".") >= 1 and first_part[0].isalpha():
+                return first_part
+
+        # Strategy 2: Mapping keyword
         KNOWN_APKS = {
-            "postern":    "com.tunnelworkshop.postern",
-            "drony":      "org.sandrop.webscarab",
-            "proxydroid": "org.proxydroid",
-            "v2rayng":    "com.v2ray.ang",
+            "postern":     "com.tunnelworkshop.postern",
+            "drony":       "org.sandrop.webscarab",
+            "proxydroid":  "org.proxydroid",
+            "v2rayng":     "com.v2ray.ang",
             "shadowsocks": "com.github.shadowsocks",
+            "lexa":        "com.lexa.fakegps",
+            "fakegps":     "com.lexa.fakegps",
         }
-        fname = os.path.basename(apk_path).lower()
         for kw, pkg in KNOWN_APKS.items():
-            if kw in fname:
+            if kw in fname_lower:
                 return pkg
 
-        # Thử aapt nếu có trong PATH
+        # Strategy 3: aapt
         try:
             out = subprocess.check_output(
                 f'aapt dump badging "{apk_path}"',
@@ -378,7 +445,6 @@ class RealPhone:
             ).decode('utf-8', errors='ignore')
             for line in out.splitlines():
                 if line.startswith("package:"):
-                    # package: name='com.xxx' versionCode='...'
                     parts = line.split("name='")
                     if len(parts) > 1:
                         return parts[1].split("'")[0]
