@@ -187,8 +187,12 @@ class MainApp(QMainWindow):
         connectWifiBtn = QPushButton("Ket noi WiFi ADB")
         connectWifiBtn.clicked.connect(self.connectWifiDialog)
 
+        bulkProxyBtn = QPushButton("Bulk Add Proxy")
+        bulkProxyBtn.clicked.connect(self.bulkAddProxy)
+
         topLayout.addWidget(self.selectAllCb)
         topLayout.addStretch()
+        topLayout.addWidget(bulkProxyBtn)
         topLayout.addWidget(connectWifiBtn)
         topLayout.addWidget(scanBtn)
         layout.addLayout(topLayout)
@@ -410,7 +414,13 @@ class MainApp(QMainWindow):
             # Col 2: Model
             self._setReadOnly(row, 2, model, center=True)
             # Col 3: Proxy/IP
-            self._setReadOnly(row, 3, saved.get("proxy", "None"), center=True)
+            proxy_display = saved.get("proxy", "")
+            if proxy_display:
+                p_type = saved.get("proxy_type", "http").upper()
+                proxy_display = f"[{p_type}] {proxy_display}"
+            else:
+                proxy_display = "None"
+            self._setReadOnly(row, 3, proxy_display, center=True)
             # Col 4: Data
             item_data = QTableWidgetItem(saved.get("data", ""))
             item_data.setTextAlignment(Qt.AlignCenter)
@@ -696,21 +706,65 @@ class MainApp(QMainWindow):
                 t.start()
 
     def installApkSelected(self):
-        """Select and install an APK to selected devices."""
+        """Auto install tất cả APK trong folder ./apk/ lên các device đã chọn."""
         if not self.selected_devices:
             QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
             return
-        file_path, _ = QFileDialog.getOpenFileName(self, "Chọn file APK", "", "APK Files (*.apk)")
-        if file_path:
-            for dev in self.selected_devices:
-                serial = dev["serial"]
-                self.updateDeviceStatus(serial, "Đang cài APK...")
-                def do_install(s=serial, path=file_path):
-                    success = RealPhone.install_apk(s, path)
-                    status = "Cài APK thành công ✓" if success else "Cài APK Thất bại!"
-                    self.updateDeviceStatus(s, status)
-                t = threading.Thread(target=do_install, daemon=True)
-                t.start()
+
+        # Scan folder apk/
+        apk_folder = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "apk")
+        if not os.path.isdir(apk_folder):
+            os.makedirs(apk_folder, exist_ok=True)
+
+        apk_files = [f for f in os.listdir(apk_folder) if f.lower().endswith(".apk")]
+        if not apk_files:
+            QMessageBox.warning(
+                self, "Folder APK trống",
+                f"Không tìm thấy file .apk nào trong:\n{apk_folder}\n\n"
+                "Hãy bỏ APK Postern (com.tunnelworkshop.postern) vào folder này rồi bấm lại.\n"
+                "Postern là app proxy chính dùng để auto auth proxy thay cho Chrome popup."
+            )
+            return
+
+        # Lấy package name của từng APK 1 lần (cache)
+        apk_info = []  # list of (path, package_name)
+        for f in apk_files:
+            path = os.path.join(apk_folder, f)
+            pkg = RealPhone.get_apk_package_name(path)
+            apk_info.append((path, pkg))
+
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, f"Check {len(apk_info)} APK...")
+            def do_install(s=serial, infos=apk_info):
+                ok_count = 0
+                skip_count = 0
+                fail_count = 0
+                for path, pkg in infos:
+                    try:
+                        # Đã cài rồi → skip
+                        if pkg and RealPhone.is_package_installed(s, pkg):
+                            skip_count += 1
+                            print(f"[{s}] Skip {os.path.basename(path)} (đã cài: {pkg})")
+                            continue
+                        if RealPhone.install_apk(s, path):
+                            ok_count += 1
+                        else:
+                            fail_count += 1
+                    except Exception as e:
+                        fail_count += 1
+                        print(f"[{s}] Install {path} err: {e}")
+
+                total = len(infos)
+                if fail_count == 0:
+                    if ok_count == 0:
+                        self.updateDeviceStatus(s, f"APK đã cài đủ ✓ (skip {skip_count}/{total})")
+                    else:
+                        self.updateDeviceStatus(s, f"Cài APK ✓ (mới {ok_count}, skip {skip_count})")
+                else:
+                    self.updateDeviceStatus(s, f"Lỗi: ok {ok_count}, skip {skip_count}, fail {fail_count}")
+            t = threading.Thread(target=do_install, daemon=True)
+            t.start()
 
     def syncTimezoneSelected(self):
         """Sync timezone of selected devices based on their current public IP."""
@@ -785,6 +839,7 @@ class MainApp(QMainWindow):
         dlg = ProxyDialog(
             serial,
             proxy=cfg.get("proxy", ""),
+            proxy_type=cfg.get("proxy_type", "http"),
             tm_key=cfg.get("tm_key", ""),
             tm_loc=cfg.get("tm_loc", "0"),
             tm_isp=cfg.get("tm_isp", "0"),
@@ -795,14 +850,23 @@ class MainApp(QMainWindow):
             cfg.update(new_data)
             self.saveConfig()
             
-            # Áp dụng proxy vào thiết bị ngay lập tức
+            # Áp dụng proxy vào thiết bị ngay lập tức (smart: Postern → fallback system)
             proxy_val = new_data.get("proxy", "")
+            proxy_type = new_data.get("proxy_type", "http")
             if proxy_val:
-                self.updateDeviceStatus(serial, f"Setting Proxy: {proxy_val}")
-                def do_set_proxy(s=serial, p=proxy_val):
-                    RealPhone.change_proxy(s, p)
-                    self.proxy_cell_update.emit(s, p)
-                    self.updateDeviceStatus(s, f"Proxy Set ✓: {p}")
+                self.updateDeviceStatus(serial, f"Setting Proxy [{proxy_type.upper()}]: {proxy_val}")
+                def do_set_proxy(s=serial, p=proxy_val, pt=proxy_type):
+                    from app.automation.postern_helper import smart_set_proxy
+                    ok, method = smart_set_proxy(
+                        s, p, pt,
+                        status_callback=lambda msg: self.updateDeviceStatus(s, msg)
+                    )
+                    if ok:
+                        tag = "Postern" if method == "postern" else "Sys"
+                        self.proxy_cell_update.emit(s, f"[{tag}·{pt.upper()}] {p}")
+                        self.updateDeviceStatus(s, f"Proxy ✓ ({method}) [{pt.upper()}]")
+                    else:
+                        self.updateDeviceStatus(s, "Proxy lỗi - check log")
                 t = threading.Thread(target=do_set_proxy, daemon=True)
                 t.start()
             else:
@@ -812,6 +876,55 @@ class MainApp(QMainWindow):
             
             self.refreshDevices()
             QMessageBox.information(self, "Lưu thành công", f"Đã cập nhật Proxy cho {serial}")
+
+    def bulkAddProxy(self):
+        """Gán proxy hàng loạt: mỗi dòng proxy cho 1 thiết bị theo thứ tự."""
+        if not self.devices:
+            QMessageBox.warning(self, "Lỗi", "Không có thiết bị nào. Hãy quét phone trước.")
+            return
+
+        dlg = BulkProxyDialog(self.devices, parent=self)
+        if dlg.exec_() == QDialog.Accepted:
+            proxy_lines = dlg.getProxyLines()
+            proxy_type = dlg.getProxyType()
+            if not proxy_lines:
+                QMessageBox.warning(self, "Lỗi", "Danh sách proxy trống.")
+                return
+
+            count = min(len(proxy_lines), len(self.devices))
+            for i in range(count):
+                serial = self.devices[i]["serial"]
+                proxy_val = proxy_lines[i]
+                if serial not in self.device_config:
+                    self.device_config[serial] = {}
+                self.device_config[serial]["proxy"] = proxy_val
+                self.device_config[serial]["proxy_type"] = proxy_type
+
+                # Áp dụng proxy: smart (Postern → fallback system)
+                def do_set_proxy(s=serial, p=proxy_val, pt=proxy_type):
+                    from app.automation.postern_helper import smart_set_proxy
+                    ok, method = smart_set_proxy(
+                        s, p, pt,
+                        status_callback=lambda msg: self.updateDeviceStatus(s, msg)
+                    )
+                    if ok:
+                        tag = "Postern" if method == "postern" else "Sys"
+                        self.proxy_cell_update.emit(s, f"[{tag}·{pt.upper()}] {p}")
+                        self.updateDeviceStatus(s, f"Proxy ✓ ({method}) [{pt.upper()}]")
+                    else:
+                        self.updateDeviceStatus(s, "Proxy lỗi")
+
+                t = threading.Thread(target=do_set_proxy, daemon=True)
+                t.start()
+
+            self.saveConfig()
+            self.refreshDevices()
+            msg = f"Đã gán proxy cho {count} thiết bị."
+            if len(proxy_lines) > len(self.devices):
+                msg += f"\n⚠ Dư {len(proxy_lines) - len(self.devices)} proxy (không đủ thiết bị)."
+            elif len(proxy_lines) < len(self.devices):
+                msg += f"\n⚠ Còn {len(self.devices) - len(proxy_lines)} thiết bị chưa có proxy."
+            QMessageBox.information(self, "Thành công", msg)
 
     def applyDataToDevices(self):
         lines = self.dataInputArea.toPlainText().strip().split("\n")
@@ -892,6 +1005,7 @@ class MainApp(QMainWindow):
 
             cfg = self.device_config.get(serial, {})
             proxy = cfg.get("proxy", "")
+            proxy_type = cfg.get("proxy_type", "http")
             tm_key = cfg.get("tm_key", "")
             try:
                 tm_loc = int(cfg.get("tm_loc", 0))
@@ -941,7 +1055,8 @@ class MainApp(QMainWindow):
                 tm_isp=tm_isp,
                 reset_3g=do_reset_3g,
                 reset_3g_wait=reset_wait,
-                clear_chrome=do_clear_chrome
+                clear_chrome=do_clear_chrome,
+                proxy_type=proxy_type
             )
             worker.moveToThread(thread)
             self.active_threads[serial] = (thread, worker)
@@ -1155,7 +1270,7 @@ class StyledDialog(QDialog):
         return self.lineEdit.text()
 
 class ProxyDialog(QDialog):
-    def __init__(self, serial, proxy="", tm_key="", tm_loc="0", tm_isp="0", parent=None):
+    def __init__(self, serial, proxy="", proxy_type="http", tm_key="", tm_loc="0", tm_isp="0", parent=None):
         super().__init__(parent)
         self.serial = serial
         self.setWindowTitle(f"Cài đặt Proxy: {serial}")
@@ -1167,6 +1282,18 @@ class ProxyDialog(QDialog):
         layout.setContentsMargins(18, 18, 18, 14)
 
         form = QFormLayout()
+
+        # Proxy Type
+        self.proxyTypeCombo = QComboBox()
+        self.proxyTypeCombo.addItem("HTTP", "http")
+        self.proxyTypeCombo.addItem("HTTPS", "https")
+        self.proxyTypeCombo.addItem("SOCKS4", "socks4")
+        self.proxyTypeCombo.addItem("SOCKS5", "socks5")
+        # Set saved type
+        type_index = self.proxyTypeCombo.findData(proxy_type)
+        if type_index >= 0:
+            self.proxyTypeCombo.setCurrentIndex(type_index)
+        form.addRow(QLabel("Loại Proxy:"), self.proxyTypeCombo)
 
         # Static Proxy Input
         self.proxyInput = QLineEdit(proxy)
@@ -1257,7 +1384,89 @@ class ProxyDialog(QDialog):
     def get_data(self):
         return {
             "proxy": self.proxyInput.text().strip(),
+            "proxy_type": self.proxyTypeCombo.currentData() or "http",
             "tm_key": self.keyInput.text().strip(),
             "tm_loc": self.comboLoc.currentData() or "0",
             "tm_isp": self.comboIsp.currentData() or "0",
         }
+
+
+class BulkProxyDialog(QDialog):
+    """Dialog để gán proxy hàng loạt - mỗi dòng 1 proxy cho 1 thiết bị."""
+    def __init__(self, devices, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Bulk Add Proxy")
+        self.setMinimumWidth(550)
+        self.setMinimumHeight(450)
+        self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(12)
+        layout.setContentsMargins(18, 18, 18, 14)
+
+        # Hướng dẫn + danh sách thiết bị
+        device_list = "\n".join(
+            [f"  Dòng {i+1} → {d['serial']} ({d['model']})" for i, d in enumerate(devices)]
+        )
+        infoLabel = QLabel(
+            f"Nhập proxy, mỗi dòng 1 proxy. Dòng thứ n sẽ gán cho thiết bị thứ n:\n"
+            f"{device_list}"
+        )
+        infoLabel.setWordWrap(True)
+        infoLabel.setStyleSheet("color: #cdd6f4; font-size: 12px;")
+        layout.addWidget(infoLabel)
+
+        # Proxy type selector
+        typeLayout = QHBoxLayout()
+        typeLabel = QLabel("Loại Proxy:")
+        typeLabel.setStyleSheet("font-weight: bold;")
+        self.proxyTypeCombo = QComboBox()
+        self.proxyTypeCombo.addItem("HTTP", "http")
+        self.proxyTypeCombo.addItem("HTTPS", "https")
+        self.proxyTypeCombo.addItem("SOCKS4", "socks4")
+        self.proxyTypeCombo.addItem("SOCKS5", "socks5")
+        typeLayout.addWidget(typeLabel)
+        typeLayout.addWidget(self.proxyTypeCombo)
+        typeLayout.addStretch()
+        layout.addLayout(typeLayout)
+
+        # Format hint
+        formatLabel = QLabel("Format: host:port hoặc host:port:user:pass")
+        formatLabel.setStyleSheet("color: #a6adc8; font-size: 11px; font-style: italic;")
+        layout.addWidget(formatLabel)
+
+        # Text area
+        self.proxyTextArea = QTextEdit()
+        self.proxyTextArea.setPlaceholderText(
+            "0938202044.duckdns.org:8026:nghia:nghia123\n"
+            "0938202044.duckdns.org:8027:nghia:nghia123\n"
+            "0938202044.duckdns.org:8028:nghia:nghia123"
+        )
+        layout.addWidget(self.proxyTextArea)
+
+        # Buttons
+        btnBox = QHBoxLayout()
+        btnBox.addStretch()
+        self.okBtn = QPushButton("Gán Proxy")
+        self.okBtn.setDefault(True)
+        self.okBtn.setStyleSheet("background-color: #a6e3a1; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px 16px;")
+        self.cancelBtn = QPushButton("Hủy")
+        self.cancelBtn.setObjectName("dangerBtn")
+        btnBox.addWidget(self.okBtn)
+        btnBox.addWidget(self.cancelBtn)
+        layout.addLayout(btnBox)
+
+        self.okBtn.clicked.connect(self.accept)
+        self.cancelBtn.clicked.connect(self.reject)
+
+        self.setStyleSheet(parent.styleSheet() if parent else "")
+
+    def getProxyType(self):
+        return self.proxyTypeCombo.currentData()
+
+    def getProxyLines(self):
+        """Trả về danh sách proxy đã lọc dòng trống."""
+        text = self.proxyTextArea.toPlainText().strip()
+        if not text:
+            return []
+        return [line.strip() for line in text.split("\n") if line.strip()]

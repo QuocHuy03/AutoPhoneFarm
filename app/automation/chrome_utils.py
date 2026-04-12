@@ -160,6 +160,84 @@ def dismiss_chrome_setup(d):
     except:
         pass
 
+    # ── CHUNG: Popup "Quyền riêng tư trong quảng cáo trên Chrome" ───
+    dismiss_ad_privacy(d)
+
+def dismiss_ad_privacy(d):
+    """
+    Dismiss popup "Quyền riêng tư trong quảng cáo trên Chrome" / "Ad privacy in Chrome".
+    Logic: Bấm "Xem thêm"/"More" tối đa 2 lần. Nếu lần 1 không còn "Xem thêm" thì
+    bấm "Tôi hiểu"/"Got it" luôn.
+    """
+    from app.automation.anti_detect import random_sleep
+
+    AD_PRIVACY_TEXTS = [
+        "Quyền riêng tư trong quảng cáo",  # VI
+        "Ad privacy",                        # EN
+        "Privacy in ads",                    # EN variant
+    ]
+
+    # Check xem popup ad privacy có hiện không
+    found = False
+    try:
+        for txt in AD_PRIVACY_TEXTS:
+            el = d(textContains=txt)
+            if el.wait(timeout=2):
+                found = True
+                print(f"[Chrome Setup] Phát hiện popup Ad Privacy: '{txt}'")
+                break
+    except:
+        pass
+
+    if not found:
+        return
+
+    MORE_TEXTS = ["Xem thêm", "More"]
+    UNDERSTAND_TEXTS = ["Tôi hiểu", "Got it", "I understand", "OK"]
+
+    # Bấm "Xem thêm" tối đa 2 lần
+    for click_num in range(3):
+        clicked_more = False
+        for txt in MORE_TEXTS:
+            try:
+                el = d(textContains=txt)
+                if el.wait(timeout=2):
+                    el.click()
+                    clicked_more = True
+                    print(f"[Chrome Setup] Ad Privacy: Clicked '{txt}' (lần {click_num + 1}/2)")
+                    random_sleep(1.0, 2.0)
+                    break
+            except:
+                pass
+
+        if not clicked_more:
+            # Không còn "Xem thêm" → bấm "Tôi hiểu" luôn
+            print(f"[Chrome Setup] Ad Privacy: Không còn 'Xem thêm', tìm 'Tôi hiểu'")
+            break
+
+    # Bấm "Tôi hiểu" / "Got it"
+    random_sleep(0.5, 1.0)
+    for txt in UNDERSTAND_TEXTS:
+        try:
+            el = d(textContains=txt)
+            if el.wait(timeout=3):
+                el.click()
+                print(f"[Chrome Setup] Ad Privacy: Clicked '{txt}'")
+                random_sleep(1.0, 1.5)
+                return
+        except:
+            pass
+
+    # Fallback: thử resource-id ack_button
+    try:
+        el = d(resourceId=RID_ACK)
+        if el.wait(timeout=2):
+            el.click()
+            print("[Chrome Setup] Ad Privacy: Clicked ack_button (fallback)")
+    except:
+        pass
+
+
 def dismiss_location_popup(d, emulator_name=""):
     """
     Dismiss popup hỏi vị trí của Google Search:

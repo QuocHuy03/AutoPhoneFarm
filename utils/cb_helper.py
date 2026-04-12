@@ -113,34 +113,63 @@ class RealPhone:
 
     # ── Proxy ──────────────────────────────────
     @staticmethod
-    def change_proxy(serial, proxy):
+    def change_proxy(serial, proxy, proxy_type="http"):
         """
-        Set HTTP proxy on device.
+        Set proxy on device.
         proxy format: 'host:port' or 'host:port:user:pass'
+        proxy_type: 'http', 'https', 'socks4', 'socks5'
         """
-        # If proxy has user:pass, only set host:port in global settings
+        # Extract host:port (strip user:pass for system settings)
         proxy_ip_port = proxy
         if proxy.count(":") >= 2:
             parts = proxy.split(":")
             proxy_ip_port = f"{parts[0]}:{parts[1]}"
-            
-        ADB.run(serial, f"shell settings put global http_proxy {proxy_ip_port}")
-        if ":" in proxy_ip_port:
-            host, port = proxy_ip_port.split(":", 1)
+
+        if proxy_type in ("socks4", "socks5"):
+            # SOCKS proxy: dùng global socks proxy settings
+            if ":" in proxy_ip_port:
+                host, port = proxy_ip_port.split(":", 1)
+            else:
+                host, port = proxy_ip_port, "1080"
+            # Xóa HTTP proxy cũ nếu có
+            ADB.run(serial, 'shell settings put global http_proxy ""')
+            ADB.run(serial, "shell settings delete global http_proxy")
+            # Set SOCKS proxy
+            ADB.run(serial, f"shell setprop net.socks.proxy.host {host}")
+            ADB.run(serial, f"shell setprop net.socks.proxy.port {port}")
+            # Một số ROM hỗ trợ global proxy dạng socks
+            socks_ver = "5" if proxy_type == "socks5" else "4"
+            ADB.run(serial, f"shell setprop net.socks.proxy.version {socks_ver}")
+            # Set qua iptables + ProxyDroid-style nếu có root
             ADB.run(serial, f"shell settings put global global_http_proxy_host {host}")
             ADB.run(serial, f"shell settings put global global_http_proxy_port {port}")
+        else:
+            # HTTP/HTTPS proxy: dùng global http_proxy
+            ADB.run(serial, f"shell settings put global http_proxy {proxy_ip_port}")
+            if ":" in proxy_ip_port:
+                host, port = proxy_ip_port.split(":", 1)
+                ADB.run(serial, f"shell settings put global global_http_proxy_host {host}")
+                ADB.run(serial, f"shell settings put global global_http_proxy_port {port}")
+            # Xóa SOCKS settings cũ
+            ADB.run(serial, "shell setprop net.socks.proxy.host ''")
+            ADB.run(serial, "shell setprop net.socks.proxy.port ''")
+
         ADB.run(serial, "shell am broadcast -a android.intent.action.PROXY_CHANGE")
 
     @staticmethod
     def remove_proxy(serial):
-        """Remove HTTP proxy settings from device completely."""
-        # Xóa toàn bộ proxy settings để tránh WiFi bị dấu !
+        """Remove all proxy settings (HTTP + SOCKS) from device completely."""
+        # Xóa HTTP proxy
         ADB.run(serial, 'shell settings put global http_proxy ""')
         ADB.run(serial, "shell settings delete global http_proxy")
         ADB.run(serial, "shell settings delete global global_http_proxy_host")
         ADB.run(serial, "shell settings delete global global_http_proxy_port")
         ADB.run(serial, "shell settings delete global global_http_proxy_exclusion_list")
         ADB.run(serial, "shell settings delete global global_proxy_pac_url")
+        # Xóa SOCKS proxy
+        ADB.run(serial, "shell setprop net.socks.proxy.host ''")
+        ADB.run(serial, "shell setprop net.socks.proxy.port ''")
+        ADB.run(serial, "shell setprop net.socks.proxy.version ''")
         # Broadcast để Android cập nhật ngay lập tức
         ADB.run(serial, "shell am broadcast -a android.intent.action.PROXY_CHANGE")
         # Fallback: set lại bằng :0 rồi xóa (đảm bảo tương thích nhiều Android version)
@@ -312,6 +341,50 @@ class RealPhone:
         # -g grants all permissions during install
         result = ADB.run_global(f'adb -s {serial} install -g "{apk_path}"')
         return "Success" in result
+
+    @staticmethod
+    def is_package_installed(serial, package):
+        """Check xem 1 package có cài trên device chưa."""
+        if not package:
+            return False
+        out = ADB.run(serial, f"shell pm list packages {package}")
+        # Output dạng "package:com.tunnelworkshop.postern"
+        return f"package:{package}" in out
+
+    @staticmethod
+    def get_apk_package_name(apk_path):
+        """
+        Lấy package name từ file APK.
+        Thử aapt trước (nếu có), fallback dùng filename mapping cho các app phổ biến.
+        """
+        # Mapping các APK phổ biến theo keyword trong tên file
+        KNOWN_APKS = {
+            "postern":    "com.tunnelworkshop.postern",
+            "drony":      "org.sandrop.webscarab",
+            "proxydroid": "org.proxydroid",
+            "v2rayng":    "com.v2ray.ang",
+            "shadowsocks": "com.github.shadowsocks",
+        }
+        fname = os.path.basename(apk_path).lower()
+        for kw, pkg in KNOWN_APKS.items():
+            if kw in fname:
+                return pkg
+
+        # Thử aapt nếu có trong PATH
+        try:
+            out = subprocess.check_output(
+                f'aapt dump badging "{apk_path}"',
+                shell=True, stderr=subprocess.STDOUT, timeout=10
+            ).decode('utf-8', errors='ignore')
+            for line in out.splitlines():
+                if line.startswith("package:"):
+                    # package: name='com.xxx' versionCode='...'
+                    parts = line.split("name='")
+                    if len(parts) > 1:
+                        return parts[1].split("'")[0]
+        except Exception:
+            pass
+        return None
 
     @staticmethod
     def grant_permissions(serial, package):

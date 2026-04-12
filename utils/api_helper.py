@@ -63,6 +63,9 @@ class TMProxy:
                             status_signal.emit(emulator_name, "TMProxy: Thiếu field https")
                         return None
 
+                    # Nếu TMProxy trả về user/pass thì append vào proxy string
+                    https_proxy = self._append_auth(https_proxy, proxy_data)
+
                     print(f"[{emulator_name}] TMProxy OK → IP: {public_ip} | ISP: {isp_name} | {location}")
                     if status_signal:
                         status_signal.emit(emulator_name, f"IP mới: {public_ip}")
@@ -120,6 +123,9 @@ class TMProxy:
             if not https_proxy:
                 return None
 
+            # Nếu TMProxy trả về user/pass thì append vào proxy string
+            https_proxy = self._append_auth(https_proxy, proxy_data)
+
             print(f"[{emulator_name}] TMProxy dùng proxy cũ → IP: {public_ip} | còn {next_req}s tới request mới")
             if status_signal:
                 status_signal.emit(emulator_name, f"IP cũ: {public_ip} ({next_req}s)")
@@ -129,6 +135,29 @@ class TMProxy:
             if status_signal:
                 status_signal.emit(emulator_name, f"TMProxy NetErr: {str(e)[:25]}")
             return None
+
+    @staticmethod
+    def _append_auth(proxy_str, proxy_data):
+        """
+        Nếu TMProxy response có user/pass thì append vào proxy_str
+        thành dạng host:port:user:pass để handle_proxy_auth tự điền.
+        Nếu proxy_str đã có sẵn user:pass (4 phần) thì giữ nguyên.
+        """
+        if not proxy_str:
+            return proxy_str
+        # Đã có user:pass rồi (host:port:user:pass)
+        if proxy_str.count(":") >= 3:
+            return proxy_str
+
+        # Thử các field user/pass phổ biến của TMProxy
+        user = (proxy_data.get('username') or proxy_data.get('user')
+                or proxy_data.get('proxy_user') or '')
+        pwd  = (proxy_data.get('password') or proxy_data.get('pass')
+                or proxy_data.get('proxy_pass') or '')
+
+        if user and pwd:
+            return f"{proxy_str}:{user}:{pwd}"
+        return proxy_str
 
     @staticmethod
     def _countdown(status_signal, emulator_name, seconds, prefix="Đợi"):

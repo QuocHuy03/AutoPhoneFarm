@@ -16,10 +16,12 @@ class Worker(QObject):
     def __init__(self, serial, proxy, stay_time, xpath_timeout=20,
                  use_tmproxy=False, tmproxy_key="", data_list=None,
                  repeat_count=1, tm_location=0, tm_isp=0,
-                 reset_3g=False, reset_3g_wait=8, mode="search", clear_chrome=True):
+                 reset_3g=False, reset_3g_wait=8, mode="search", clear_chrome=True,
+                 proxy_type="http"):
         super().__init__()
         self.serial = serial           # ADB serial of real phone
         self.proxy = proxy
+        self.proxy_type = proxy_type
         self.stay_time = stay_time
         self.xpath_timeout = xpath_timeout
         self.use_tmproxy = use_tmproxy
@@ -74,6 +76,11 @@ class Worker(QObject):
                 progress_rep = f"[Vòng {rep+1}]"
                 new_proxy = None
                 
+                # proxy_method = 'postern' | 'system' | None
+                # Nếu dùng Postern thì auth được handle ở tầng network, Chrome
+                # không hiện popup → KHÔNG cần handle_proxy_auth nữa.
+                proxy_method = None
+
                 if self.use_tmproxy and self.tmproxy_key:
                     d.app_stop("com.android.chrome")
                     self._emit(f"{progress_rep} Rotating IP...")
@@ -84,7 +91,14 @@ class Worker(QObject):
                     )
                     if new_proxy:
                         self._emit(f"{progress_rep} Setting proxy: {new_proxy}")
-                        RealPhone.change_proxy(self.serial, new_proxy)
+                        # Smart set: Postern → fallback system
+                        from app.automation.postern_helper import smart_set_proxy
+                        ok, proxy_method = smart_set_proxy(
+                            self.serial, new_proxy, "http",
+                            status_callback=lambda m: self._emit(m)
+                        )
+                        if ok:
+                            self._emit(f"{progress_rep} Proxy ON ({proxy_method})")
                         # Cập nhật cột Proxy/IP trên giao diện
                         self.proxy_update.emit(self.serial, new_proxy)
                         random_sleep(2, 4)
@@ -103,8 +117,15 @@ class Worker(QObject):
                     # Static proxy (set once)
                     if rep == 0:
                         if self.proxy:
-                            self._emit(f"Setting Proxy: {self.proxy}")
-                            RealPhone.change_proxy(self.serial, self.proxy)
+                            self._emit(f"Setting Proxy [{self.proxy_type.upper()}]: {self.proxy}")
+                            # Smart set: Postern → fallback system
+                            from app.automation.postern_helper import smart_set_proxy
+                            ok, proxy_method = smart_set_proxy(
+                                self.serial, self.proxy, self.proxy_type,
+                                status_callback=lambda m: self._emit(m)
+                            )
+                            if ok:
+                                self._emit(f"Proxy ON ({proxy_method})")
                             # Cập nhật cột Proxy/IP trên giao diện
                             self.proxy_update.emit(self.serial, self.proxy)
                         else:
@@ -124,10 +145,14 @@ class Worker(QObject):
                 d.shell('am start -a android.intent.action.VIEW -d "https://ip.me" com.android.chrome')
                 random_sleep(3, 5)
 
-                # Xử lý proxy auth nếu có
+                # Xử lý proxy auth nếu có (CHỈ khi dùng system settings, không phải Postern)
                 current_proxy = new_proxy if (self.use_tmproxy and self.tmproxy_key) else self.proxy
-                if current_proxy:
+                if current_proxy and proxy_method != "postern":
                     handle_proxy_auth(d, current_proxy, self.serial, self.status_update)
+                # Khi đã dùng Postern, set current_proxy = None để các module bên dưới
+                # (chrome_search, login_gmail) không gọi handle_proxy_auth nữa
+                if proxy_method == "postern":
+                    current_proxy = None
 
                 random_sleep(2, 3)
 
