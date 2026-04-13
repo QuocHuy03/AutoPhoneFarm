@@ -3,11 +3,12 @@
     "data_list": "diệt mối|dietmoinhanh365.com",
     "xpath_timeout": "20",
     "repeat_count": "1",
-    "use_tmproxy": true,
+    "use_tmproxy": false,
     "reset_3g": true,
     "reset_3g_wait": "8",
     "clear_chrome": false,
     "gps_use_random": false,
+    "gps_coords_text": "21.0285,105.8542\n10.7769,106.7009\n16.0544,108.2022",
     "gmail_list": "hoofqthais@gmail.com|h3BPmhRMYUj|onm7ito2fhel3sfhzdvpjxphrtieqkgr",
     "device_config": {
         "RF8XC0GJ8GN": {
@@ -26,7 +27,7 @@
             "gmail": "hoofqthais@gmail.com|h3BPmhRMYUj|onm7ito2fhel3sfhzdvpjxphrtieqkgr"
         },
         "emulator-5554": {
-            "proxy": "",
+            "proxy": "0938202044.duckdns.org:8026:nghia:nghia123",
             "proxy_type": "http",
             "tm_key": "2e3999c9a7ad58dc2d1fc094fceb8db8",
             "tm_loc": "9",

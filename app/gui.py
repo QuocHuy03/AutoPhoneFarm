@@ -31,6 +31,7 @@ class MainApp(QMainWindow):
         self.applyStyles()
         self.initUI()
         self.proxy_cell_update.connect(self._updateProxyCell)
+        self._pushGpsCoordsToHelper()
 
     # ─────────────────────────────────────────────────────────────────
     #  STYLES
@@ -91,6 +92,7 @@ class MainApp(QMainWindow):
         self.reset_3g_wait = "8"
         self.clear_chrome = True
         self.gps_use_random = False
+        self.gps_coords_text = "21.0285,105.8542\n10.7769,106.7009\n16.0544,108.2022"
         self.gmail_list = ""
         self.device_config = {}
 
@@ -107,6 +109,7 @@ class MainApp(QMainWindow):
                 self.reset_3g_wait = cfg.get("reset_3g_wait", "8")
                 self.clear_chrome = cfg.get("clear_chrome", True)
                 self.gps_use_random = cfg.get("gps_use_random", False)
+                self.gps_coords_text = cfg.get("gps_coords_text", self.gps_coords_text)
                 self.gmail_list = cfg.get("gmail_list", "")
                 self.device_config = cfg.get("device_config", {})
             except Exception:
@@ -125,6 +128,7 @@ class MainApp(QMainWindow):
             "reset_3g_wait": self.reset3gWaitInput.text() if hasattr(self, 'reset3gWaitInput') else self.reset_3g_wait,
             "clear_chrome": self.clearChromeCb.isChecked() if hasattr(self, 'clearChromeCb') else self.clear_chrome,
             "gps_use_random": self.gpsRandomCb.isChecked() if hasattr(self, 'gpsRandomCb') else self.gps_use_random,
+            "gps_coords_text": self.gpsCoordsArea.toPlainText() if hasattr(self, 'gpsCoordsArea') else self.gps_coords_text,
             "gmail_list": self.gmailInputArea.toPlainText() if hasattr(self, 'gmailInputArea') else self.gmail_list,
             "device_config": self._getDeviceConfigs(),
         }
@@ -360,23 +364,38 @@ class MainApp(QMainWindow):
         self.clearChromeCb = QCheckBox("Dọn dẹp Chrome trước mỗi lượt chạy (Xóa đăng nhập cũ)")
         self.clearChromeCb.setChecked(bool(self.clear_chrome))
         clearLayout.addRow(QLabel("Click Ads:"), self.clearChromeCb)
+        clearLayout.addRow(QLabel("⚠ Lưu ý:"), QLabel(
+            "Bật option này sẽ XOÁ luôn quyền vị trí của Chrome → mỗi lượt phải chạy\n"
+            "🌍 Setup Chrome Location lại. Tắt option này để setup chỉ cần làm 1 lần."
+        ))
         layout.addWidget(clearGroup)
 
         # ── GPS Mode ─────────────────────────────────────────────────
         gpsGroup = QGroupBox("Fake GPS (Lexa)")
-        gpsLayout = QFormLayout()
+        gpsLayout = QVBoxLayout()
         gpsGroup.setLayout(gpsLayout)
-        self.gpsRandomCb = QCheckBox("Dùng toạ độ random từ gps_coords.txt (bỏ tick = theo IP của proxy)")
-        self.gpsRandomCb.setChecked(bool(self.gps_use_random))
-        gpsLayout.addRow(QLabel("Chế độ:"), self.gpsRandomCb)
 
-        reloadCoordsBtn = QPushButton("↻ Reload gps_coords.txt")
-        reloadCoordsBtn.setFixedWidth(200)
-        reloadCoordsBtn.clicked.connect(self.reloadGpsCoordsFile)
-        gpsLayout.addRow(QLabel("Toạ độ:"), reloadCoordsBtn)
-        gpsLayout.addRow(QLabel("Lưu ý:"), QLabel(
-            "Khi bật random: mỗi phone sẽ random 1 toạ độ riêng từ file → đa dạng vị trí."
-        ))
+        self.gpsRandomCb = QCheckBox("Dùng toạ độ random từ list bên dưới (bỏ tick = theo IP của proxy)")
+        self.gpsRandomCb.setChecked(bool(self.gps_use_random))
+        gpsLayout.addWidget(self.gpsRandomCb)
+
+        gpsLayout.addWidget(QLabel("Danh sách toạ độ (mỗi dòng 1 cặp lat,lng):"))
+        self.gpsCoordsArea = QTextEdit()
+        self.gpsCoordsArea.setPlaceholderText(
+            "21.0285,105.8542\n10.7769,106.7009\n16.0544,108.2022\n..."
+        )
+        self.gpsCoordsArea.setPlainText(self.gps_coords_text)
+        self.gpsCoordsArea.setMinimumHeight(120)
+        gpsLayout.addWidget(self.gpsCoordsArea)
+
+        gpsHint = QLabel(
+            "Khi bật random: mỗi phone sẽ random 1 toạ độ riêng từ list này.\n"
+            "Lưu Cài Đặt sau khi sửa để áp dụng."
+        )
+        gpsHint.setStyleSheet("color: #a6adc8; font-size: 11px;")
+        gpsHint.setWordWrap(True)
+        gpsLayout.addWidget(gpsHint)
+
         layout.addWidget(gpsGroup)
 
         # ── Nút Lưu Cài Đặt ─────────────────────────────────────────
@@ -393,7 +412,11 @@ class MainApp(QMainWindow):
 
     def saveSettings(self):
         self.saveConfig()
-        QMessageBox.information(self, "Thành công", "Đã lưu cài đặt thành công!")
+        coords = self._pushGpsCoordsToHelper()
+        QMessageBox.information(
+            self, "Thành công",
+            f"Đã lưu cài đặt thành công!\nGPS list: {len(coords)} toạ độ."
+        )
 
     # ─────────────────────────────────────────────────────────────────
     #  DEVICE MANAGEMENT
@@ -590,19 +613,85 @@ class MainApp(QMainWindow):
                     item.setTextAlignment(Qt.AlignCenter)
                 break
 
-    def airplaneModeSelected(self):
-        """Toggle airplane mode on selected devices to change IP."""
+    def setProxySelected(self):
+        """
+        Set system proxy + mở Chrome + auto-fill popup Proxy Authentication.
+        Flow:
+          1. RealPhone.change_proxy (ADB system settings)
+          2. Force-stop Chrome, mở lại với URL blank
+          3. Chrome hiện popup 'Proxy requires authentication' → handle_proxy_auth
+             tự điền user/pass + click Sign in
+        """
         if not self.selected_devices:
             QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
             return
         for dev in self.selected_devices:
             serial = dev["serial"]
-            self.updateDeviceStatus(serial, "Airplane toggle...")
-            def do_airplane(s=serial):
-                RealPhone.toggle_airplane(s, wait_seconds=8)
-                self.updateDeviceStatus(s, "Airplane ✓")
-            t = threading.Thread(target=do_airplane, daemon=True)
+            cfg = self.device_config.get(serial, {})
+            proxy_val = cfg.get("proxy", "")
+            proxy_type = cfg.get("proxy_type", "http")
+            if not proxy_val:
+                self.updateDeviceStatus(serial, "Chua co proxy trong config")
+                continue
+            self.updateDeviceStatus(serial, f"Set Proxy [{proxy_type.upper()}]...")
+            t = threading.Thread(
+                target=self._do_set_proxy_with_chrome_auth,
+                args=(serial, proxy_val, proxy_type),
+                daemon=True,
+            )
             t.start()
+
+    def _do_set_proxy_with_chrome_auth(self, serial, proxy_val, proxy_type):
+        """Worker: set system proxy → open Chrome → auto fill proxy auth popup."""
+        import uiautomator2 as u2
+        from app.automation.chrome_utils import handle_proxy_auth
+
+        CHROME_PKG = "com.android.chrome"
+
+        # 1. Set system proxy qua ADB
+        try:
+            RealPhone.change_proxy(serial, proxy_val, proxy_type)
+            self.proxy_cell_update.emit(serial, f"[SYS-{proxy_type.upper()}] {proxy_val}")
+            self.updateDeviceStatus(serial, "Proxy set -> mo Chrome...")
+            print(f"[{serial}] System proxy set: {proxy_val}")
+        except Exception as e:
+            print(f"[{serial}] change_proxy err: {e}")
+            self.updateDeviceStatus(serial, "Proxy fail")
+            return
+
+        time.sleep(1.0)
+
+        # 2. Force-stop Chrome rồi mở lại để trigger proxy auth popup
+        try:
+            ADB.run(serial, f"shell am force-stop {CHROME_PKG}")
+            time.sleep(0.8)
+            url = "https://www.google.com"
+            ADB.run(serial, f'shell am start -a android.intent.action.VIEW '
+                            f'-d "{url}" -n {CHROME_PKG}/com.google.android.apps.chrome.Main')
+            time.sleep(4)
+        except Exception as e:
+            print(f"[{serial}] open Chrome err: {e}")
+            self.updateDeviceStatus(serial, "Chrome open err")
+            return
+
+        # 3. Connect u2 + auto fill proxy auth popup (nếu proxy có user:pass)
+        try:
+            d = u2.connect(serial)
+        except Exception as e:
+            print(f"[{serial}] u2 connect err: {e}")
+            self.updateDeviceStatus(serial, "u2 connect err")
+            return
+
+        if proxy_val.count(":") >= 3:
+            self.updateDeviceStatus(serial, "Fill Proxy Auth...")
+            try:
+                handle_proxy_auth(d, proxy_val, emulator_name=serial)
+                self.updateDeviceStatus(serial, f"Proxy OK [{proxy_type.upper()}] - auth filled")
+            except Exception as e:
+                print(f"[{serial}] handle_proxy_auth err: {e}")
+                self.updateDeviceStatus(serial, "Auth fill err")
+        else:
+            self.updateDeviceStatus(serial, f"Proxy OK [{proxy_type.upper()}] - no auth")
 
     def removeProxySelected(self):
         """Remove proxy from selected devices."""
@@ -839,93 +928,283 @@ class MainApp(QMainWindow):
             return "random_file"
         return "ip"
 
-    def syncGpsByIpSelected(self):
+    def _pushGpsCoordsToHelper(self):
+        """Push text từ gpsCoordsArea (hoặc cấu hình đã load) vào gps_helper cache."""
+        from app.automation.gps_helper import set_coords_from_text
+        text = self.gpsCoordsArea.toPlainText() if hasattr(self, 'gpsCoordsArea') else self.gps_coords_text
+        return set_coords_from_text(text)
+
+    def lockRotationSelected(self):
+        """Khoá xoay portrait native — tắt cả overlay của ahapps để Chrome popup geolocation hiện được."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, "Khoá xoay...")
+            def do_lock(s=serial):
+                ADB.run(s, "shell appops set ahapps.controlthescreenorientation SYSTEM_ALERT_WINDOW deny")
+                ADB.run(s, "shell settings put system accelerometer_rotation 0")
+                ADB.run(s, "shell settings put system user_rotation 0")
+                self.updateDeviceStatus(s, "🔒 Đã khoá portrait")
+            t = threading.Thread(target=do_lock, daemon=True)
+            t.start()
+
+    def unlockRotationSelected(self):
+        """Mở lại auto-rotate."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, "Mở xoay...")
+            def do_unlock(s=serial):
+                ADB.run(s, "shell settings put system accelerometer_rotation 1")
+                self.updateDeviceStatus(s, "🔓 Auto-rotate ON")
+            t = threading.Thread(target=do_unlock, daemon=True)
+            t.start()
+
+    def setupChromeLocationSelected(self):
         """
-        Sync fake GPS theo chế độ global trong Setting:
-          - tick 'Dùng toạ độ random': random 1 toạ độ từ gps_coords.txt cho từng phone
-          - không tick: lookup IP của proxy → set GPS theo IP
+        Pre-grant Chrome geolocation cho google.com — chạy 1 lần sau khi clear Chrome.
+        Sau khi setup xong, Chrome lưu vĩnh viễn → các lần sau Lexa đổi tọa độ là
+        Chrome tự pickup, không hỏi popup nữa (miễn là không pm clear lại).
         """
         if not self.selected_devices:
             QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
             return
 
-        mode = self._currentGpsMode()
+        # Cảnh báo trước nếu user đang bật auto clear Chrome
+        if hasattr(self, 'clearChromeCb') and self.clearChromeCb.isChecked():
+            ret = QMessageBox.question(
+                self, "Cảnh báo",
+                "Bạn đang bật 'Dọn dẹp Chrome trước mỗi lượt chạy'.\n\n"
+                "Mỗi lần dọn dẹp sẽ XOÁ luôn quyền vị trí của Chrome → bạn sẽ phải "
+                "chạy Setup Location lại sau mỗi lượt.\n\n"
+                "Nên TẮT option đó trong tab Cài Đặt để setup chỉ cần chạy 1 lần.\n\n"
+                "Vẫn tiếp tục setup?",
+                QMessageBox.Yes | QMessageBox.No
+            )
+            if ret != QMessageBox.Yes:
+                return
 
+        self._pushGpsCoordsToHelper()
         for dev in self.selected_devices:
             serial = dev["serial"]
+            self.updateDeviceStatus(serial, "🌍 Setup Chrome Location...")
+            t = threading.Thread(target=self._do_setup_chrome_location,
+                                 args=(serial,), daemon=True)
+            t.start()
+
+    def _do_setup_chrome_location(self, serial):
+        """Worker — pre-grant Chrome geolocation cho 1 phone."""
+        try:
+            import uiautomator2 as u2
+            from app.automation.chrome_utils import dismiss_location_popup
+            from app.automation.gps_helper import setup_fake_gps_smart
+
+            CHROME_PKG = "com.android.chrome"
+
+            # 0. Set fake GPS qua Lexa trước (auto Play/Go) — theo mode global ở Setting
             cfg = self.device_config.get(serial, {})
             proxy = cfg.get("proxy", "")
-
-            if mode == "ip" and not proxy:
-                self.updateDeviceStatus(serial, "GPS skip: chưa có proxy (mode=IP)")
-                continue
-
-            label = "Random từ file..." if mode == "random_file" else "Lookup IP location..."
+            gps_mode = self._currentGpsMode()
+            # Fallback: mode=ip mà chưa có proxy → tự chuyển sang random list
+            if gps_mode == "ip" and not proxy:
+                gps_mode = "random_file"
+                self.updateDeviceStatus(serial, "🎲 Không có proxy → dùng random list")
+            label = "🎲 Set fake GPS random..." if gps_mode == "random_file" else "📍 Lookup IP location..."
             self.updateDeviceStatus(serial, label)
+            gps_ok, gps_loc = setup_fake_gps_smart(serial, proxy, gps_mode=gps_mode)
+            if gps_ok and gps_loc:
+                src = "🎲" if gps_mode == "random_file" else "📍"
+                self.updateDeviceStatus(
+                    serial,
+                    f"{src} GPS ✓ {gps_loc.get('city','?')} → setup Chrome..."
+                )
+            else:
+                self.updateDeviceStatus(serial, "⚠ Lexa GPS fail → vẫn tiếp tục Chrome")
 
-            def do_sync(s=serial, p=proxy, m=mode):
-                from app.automation.gps_helper import setup_fake_gps_smart
-                ok, loc = setup_fake_gps_smart(s, p, gps_mode=m)
-                if ok and loc:
-                    src = "🎲" if m == "random_file" else "📍"
-                    self.updateDeviceStatus(
-                        s, f"{src} GPS ✓ {loc.get('city','?')}, {loc.get('country','?')}"
-                    )
-                elif loc:
-                    self.updateDeviceStatus(s, "GPS lỗi (cài Lexa? bật mock?)")
-                else:
-                    self.updateDeviceStatus(s, "GPS skip: lookup IP/coords fail")
-            t = threading.Thread(target=do_sync, daemon=True)
-            t.start()
-
-    def reloadGpsCoordsFile(self):
-        """Reload file gps_coords.txt sau khi user sửa."""
-        from app.automation.gps_helper import reload_coords_file
-        coords = reload_coords_file()
-        QMessageBox.information(
-            self, "Reload toạ độ",
-            f"Đã load lại {len(coords)} toạ độ từ gps_coords.txt"
-        )
-
-    def setGpsManualSelected(self):
-        """Set fake GPS thủ công theo lat,lng do user nhập."""
-        if not self.selected_devices:
-            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
-            return
-
-        dlg = ManualGpsDialog(parent=self)
-        if dlg.exec_() != QDialog.Accepted:
-            return
-
-        lat, lon = dlg.getCoords()
-        if lat is None or lon is None:
-            QMessageBox.warning(self, "Lỗi", "Tọa độ không hợp lệ. Format: lat,lng (vd: 21.0285,105.8542)")
-            return
-
-        for dev in self.selected_devices:
-            serial = dev["serial"]
-            self.updateDeviceStatus(serial, f"Set GPS {lat},{lon}...")
-            def do_set(s=serial, la=lat, lo=lon):
+            # 0.5. Set system proxy qua ADB TRƯỚC khi mở Chrome.
+            #      Chrome sẽ hiện popup auth nếu proxy có user:pass → auto fill
+            #      bằng handle_proxy_auth() sau khi mở Chrome.
+            proxy_type = cfg.get("proxy_type", "http")
+            if proxy:
+                self.updateDeviceStatus(serial, f"Set Proxy [{proxy_type.upper()}]...")
                 try:
-                    import uiautomator2 as u2
-                    from app.automation.gps_helper import (
-                        is_lexa_installed, grant_mock_location, set_fake_location
-                    )
-                    d = u2.connect(s)
-                    if not is_lexa_installed(d):
-                        self.updateDeviceStatus(s, "❌ Chưa cài Lexa")
-                        return
-                    grant_mock_location(s)
-                    ok = set_fake_location(d, la, lo)
-                    if ok:
-                        self.updateDeviceStatus(s, f"📍 GPS ✓ {la},{lo}")
-                    else:
-                        self.updateDeviceStatus(s, "GPS lỗi - check log")
+                    RealPhone.change_proxy(serial, proxy, proxy_type)
+                    self.proxy_cell_update.emit(serial, f"[SYS-{proxy_type.upper()}] {proxy}")
+                    self.updateDeviceStatus(serial, f"Proxy OK -> mo Chrome...")
+                    print(f"[{serial}] System proxy set OK")
+                    time.sleep(1.0)
                 except Exception as e:
-                    self.updateDeviceStatus(s, f"GPS err: {str(e)[:30]}")
-                    print(f"[{s}] Manual GPS err: {e}")
-            t = threading.Thread(target=do_set, daemon=True)
-            t.start()
+                    print(f"[{serial}] change_proxy err: {e}")
+                    self.updateDeviceStatus(serial, "Proxy err -> van tiep tuc Chrome")
+            else:
+                print(f"[{serial}] Khong co proxy -> bo qua Set Proxy")
+
+            # 1. Tắt overlay block (Lexa + ahapps) để Android không chặn permission popup
+            ADB.run(serial, "shell appops set com.lexa.fakegps SYSTEM_ALERT_WINDOW deny")
+            ADB.run(serial, "shell appops set ahapps.controlthescreenorientation SYSTEM_ALERT_WINDOW deny")
+
+            # 2. Grant Android-level location permission cho Chrome (cần thiết)
+            ADB.run(serial, f"shell pm grant {CHROME_PKG} android.permission.ACCESS_FINE_LOCATION")
+            ADB.run(serial, f"shell pm grant {CHROME_PKG} android.permission.ACCESS_COARSE_LOCATION")
+            ADB.run(serial, f"shell appops set {CHROME_PKG} android:fine_location allow")
+            ADB.run(serial, f"shell appops set {CHROME_PKG} android:coarse_location allow")
+
+            # 3. Bật location service native
+            ADB.run(serial, "shell settings put secure location_mode 3")
+            ADB.run(serial, "shell cmd location set-location-enabled true")
+
+            # 4. Force-stop Chrome rồi mở lại với URL trigger geolocation
+            ADB.run(serial, f"shell am force-stop {CHROME_PKG}")
+            time.sleep(0.8)
+
+            # URL google search "thoi tiet" → Google Search trigger geolocation request
+            url = "https://www.google.com/search?q=thoi+tiet+gan+day&hl=vi"
+            ADB.run(serial, f'shell am start -a android.intent.action.VIEW '
+                            f'-d "{url}" -n {CHROME_PKG}/com.google.android.apps.chrome.Main')
+            time.sleep(5)
+
+            # 5. Connect uiautomator2 và auto-click "Cho phép" trên popup
+            d = u2.connect(serial)
+
+            # 5pre. Auto-fill popup Proxy Authentication của Chrome nếu proxy
+            #       có user:pass (chrome_utils.handle_proxy_auth xử lý sẵn).
+            if proxy and proxy.count(":") >= 3:
+                self.updateDeviceStatus(serial, "Fill Proxy Auth...")
+                try:
+                    from app.automation.chrome_utils import handle_proxy_auth
+                    handle_proxy_auth(d, proxy, emulator_name=serial)
+                except Exception as e:
+                    print(f"[{serial}] handle_proxy_auth err: {e}")
+
+            # 5a. Chrome welcome screen — BẮT BUỘC dismiss trước khi search.
+            #     dismiss_chrome_setup() xử lý cả 2 flow:
+            #       - Flow A (Chrome mới): "Đồng ý và tiếp tục" → No thanks sync
+            #       - Flow B (Chrome có sign-in): "Sử dụng mà không cần tài khoản"
+            #         → "Xem thêm" x2 → "Tôi hiểu"
+            self.updateDeviceStatus(serial, "Dismiss Chrome welcome...")
+            try:
+                from app.automation.chrome_utils import dismiss_chrome_setup
+                dismiss_chrome_setup(d)
+            except Exception as e:
+                print(f"[{serial}] dismiss_chrome_setup err: {e}")
+
+            # Backup: nút "Sử dụng mà không cần tài khoản" / "Use without an account"
+            # phòng trường hợp dismiss_chrome_setup miss
+            for txt in ["Sử dụng mà không cần tài khoản", "Use without an account",
+                        "Không, cảm ơn", "No thanks", "Skip"]:
+                try:
+                    el = d(textContains=txt)
+                    if el.wait(timeout=1.0):
+                        el.click()
+                        time.sleep(0.8)
+                except Exception:
+                    pass
+
+            time.sleep(2)
+
+            # 5.5. Scroll xuống bottom của trang Google → click "Cập nhật vị trí"
+            #      → đây là cách trigger popup geolocation chuẩn nhất
+            self.updateDeviceStatus(serial, "Scroll -> Cap nhat vi tri...")
+            try:
+                w, h = d.window_size()
+                # Scroll xuống bottom: swipe lên nhiều lần
+                for _ in range(6):
+                    d.swipe(w // 2, int(h * 0.8), w // 2, int(h * 0.2), duration=0.15)
+                    time.sleep(0.4)
+                time.sleep(0.8)
+
+                # Click link "Cập nhật vị trí" (footer Google search result)
+                clicked_update = False
+                for txt in ["Cập nhật vị trí", "Update location", "Cập nhật"]:
+                    try:
+                        el = d(textContains=txt)
+                        if el.wait(timeout=2):
+                            el.click()
+                            clicked_update = True
+                            print(f"[{serial}] Clicked '{txt}' → trigger geolocation popup")
+                            time.sleep(2)
+                            break
+                    except Exception:
+                        pass
+                if not clicked_update:
+                    print(f"[{serial}] ⚠ Không thấy 'Cập nhật vị trí' — có thể trang chưa load xong")
+            except Exception as e:
+                print(f"[{serial}] Scroll/click Cập nhật vị trí err: {e}")
+
+            # 6. Click popup geolocation — thử 3 lần vì Chrome có thể chậm
+            granted = False
+            for attempt in range(3):
+                # Check dialog overlay-block (báo có overlay khác)
+                blocked = False
+                for txt in ["không thể yêu cầu bạn cấp quyền", "cannot request permission",
+                            "Đóng mọi cửa sổ chú giải"]:
+                    try:
+                        el = d(textContains=txt)
+                        if el.exists:
+                            blocked = True
+                            break
+                    except Exception:
+                        pass
+                if blocked:
+                    self.updateDeviceStatus(serial, "❌ Còn app khác overlay - check log")
+                    print(f"[{serial}] Setup Loc: bị block bởi overlay app khác. "
+                          f"Chạy: adb shell cmd appops query-op SYSTEM_ALERT_WINDOW allow")
+                    return
+
+                # Click "Cho phép" (sẽ click cả Chrome popup lẫn Android system popup)
+                if dismiss_location_popup(d, emulator_name=serial):
+                    granted = True
+                    break
+
+                for txt in ["Cho phép lần này", "Cho phép mỗi khi truy cập trang web",
+                            "Cho phép khi dùng ứng dụng", "Allow this time", "Allow",
+                            "While using the app"]:
+                    try:
+                        el = d(text=txt)
+                        if el.wait(timeout=1.0):
+                            el.click()
+                            granted = True
+                            time.sleep(0.8)
+                    except Exception:
+                        pass
+
+                if granted:
+                    break
+                time.sleep(2)
+
+            time.sleep(1.5)
+
+            # 7. Dismiss "Bạn có muốn xem kết quả gần vị trí của mình hơn?" nếu hiện
+            for txt in ["Có", "Yes", "OK"]:
+                try:
+                    el = d(text=txt)
+                    if el.wait(timeout=1.0):
+                        el.click()
+                        time.sleep(0.5)
+                        break
+                except Exception:
+                    pass
+
+            time.sleep(1.5)
+
+            if granted:
+                self.updateDeviceStatus(serial, "✅ Chrome Location đã setup")
+                print(f"[{serial}] ✅ Chrome geolocation pre-granted cho google.com")
+            else:
+                self.updateDeviceStatus(serial, "⚠ Setup không thấy popup - có thể đã grant từ trước")
+                print(f"[{serial}] ⚠ Không thấy popup geolocation - có thể đã grant rồi")
+
+            # 8. Force-stop Chrome để lưu Preferences chắc chắn
+            time.sleep(1.0)
+            ADB.run(serial, f"shell am force-stop {CHROME_PKG}")
+
+        except Exception as e:
+            self.updateDeviceStatus(serial, f"Setup err: {str(e)[:30]}")
+            print(f"[{serial}] Setup Chrome Location err: {e}")
 
     def clearGoogleServicesSelected(self):
         """Clear cache and force stop Google Play Services & Vending on selected devices."""
@@ -980,22 +1259,18 @@ class MainApp(QMainWindow):
             cfg.update(new_data)
             self.saveConfig()
             
-            # Áp dụng proxy vào thiết bị ngay lập tức (smart: Postern → fallback system)
+            # Áp dụng proxy vào thiết bị ngay lập tức (system proxy qua ADB)
             proxy_val = new_data.get("proxy", "")
             proxy_type = new_data.get("proxy_type", "http")
             if proxy_val:
                 self.updateDeviceStatus(serial, f"Setting Proxy [{proxy_type.upper()}]: {proxy_val}")
                 def do_set_proxy(s=serial, p=proxy_val, pt=proxy_type):
-                    from app.automation.postern_helper import smart_set_proxy
-                    ok, method = smart_set_proxy(
-                        s, p, pt,
-                        status_callback=lambda msg: self.updateDeviceStatus(s, msg)
-                    )
-                    if ok:
-                        tag = "Postern" if method == "postern" else "Sys"
-                        self.proxy_cell_update.emit(s, f"[{tag}·{pt.upper()}] {p}")
-                        self.updateDeviceStatus(s, f"Proxy ✓ ({method}) [{pt.upper()}]")
-                    else:
+                    try:
+                        RealPhone.change_proxy(s, p, pt)
+                        self.proxy_cell_update.emit(s, f"[SYS-{pt.upper()}] {p}")
+                        self.updateDeviceStatus(s, f"Proxy OK [{pt.upper()}]")
+                    except Exception as e:
+                        print(f"[{s}] change_proxy err: {e}")
                         self.updateDeviceStatus(s, "Proxy lỗi - check log")
                 t = threading.Thread(target=do_set_proxy, daemon=True)
                 t.start()
@@ -1021,6 +1296,7 @@ class MainApp(QMainWindow):
                 QMessageBox.warning(self, "Lỗi", "Danh sách proxy trống.")
                 return
 
+            self._pushGpsCoordsToHelper()
             count = min(len(proxy_lines), len(self.devices))
             for i in range(count):
                 serial = self.devices[i]["serial"]
@@ -1030,22 +1306,18 @@ class MainApp(QMainWindow):
                 self.device_config[serial]["proxy"] = proxy_val
                 self.device_config[serial]["proxy_type"] = proxy_type
 
-                # Áp dụng proxy: smart (Postern → fallback system) + sync GPS theo global mode (Setting tab)
+                # Áp dụng proxy: system proxy qua ADB + sync GPS theo global mode (Setting tab)
                 gps_mode = self._currentGpsMode()
                 def do_set_proxy(s=serial, p=proxy_val, pt=proxy_type, m=gps_mode):
-                    from app.automation.postern_helper import smart_set_proxy
                     from app.automation.gps_helper import setup_fake_gps_smart
 
-                    # 1. Set proxy
-                    ok, method = smart_set_proxy(
-                        s, p, pt,
-                        status_callback=lambda msg: self.updateDeviceStatus(s, msg)
-                    )
-                    if ok:
-                        tag = "Postern" if method == "postern" else "Sys"
-                        self.proxy_cell_update.emit(s, f"[{tag}·{pt.upper()}] {p}")
-                        self.updateDeviceStatus(s, f"Proxy ✓ ({method})")
-                    else:
+                    # 1. Set proxy (system)
+                    try:
+                        RealPhone.change_proxy(s, p, pt)
+                        self.proxy_cell_update.emit(s, f"[SYS-{pt.upper()}] {p}")
+                        self.updateDeviceStatus(s, f"Proxy OK")
+                    except Exception as e:
+                        print(f"[{s}] change_proxy err: {e}")
                         self.updateDeviceStatus(s, "Proxy lỗi")
                         return
 
@@ -1281,38 +1553,46 @@ class ButtonPanel(QWidget):
         grid.addWidget(self.installApkBtn, 0, 3)
 
         # ── Row 1 ─────────────────────────────────────────────────
-        self.airplaneBtn = QPushButton("Airplane Mode")
-        self.airplaneBtn.setObjectName("warnBtn")
+        self.setProxyBtn = QPushButton("Set Proxy (Postern)")
+        self.setProxyBtn.setStyleSheet(
+            "background-color: #fab387; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
+        )
         self.removeProxyBtn = QPushButton("Xóa Proxy HTTP")
         self.reset3gBtn = QPushButton("Reset 3G")
         self.reset3gBtn.setObjectName("warnBtn")
         self.rebootBtn = QPushButton("Reboot")
         self.rebootBtn.setObjectName("warnBtn")
 
-        grid.addWidget(self.airplaneBtn, 1, 0)
+        grid.addWidget(self.setProxyBtn, 1, 0)
         grid.addWidget(self.removeProxyBtn, 1, 1)
         grid.addWidget(self.reset3gBtn, 1, 2)
         grid.addWidget(self.rebootBtn, 1, 3)
 
-        # ── Row 2 ─────────────────────────────────────────────────
-        self.syncGpsBtn = QPushButton("📍 Sync GPS (theo mode)")
-        self.syncGpsBtn.setStyleSheet(
+        # ── Row 2 ─ Khoá / Mở xoay màn hình (native, không overlay) ─
+        self.lockRotationBtn = QPushButton("🔒 Khoá xoay (Portrait)")
+        self.lockRotationBtn.setStyleSheet(
+            "background-color: #b4befe; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
+        )
+        self.unlockRotationBtn = QPushButton("🔓 Mở xoay (Auto)")
+        self.unlockRotationBtn.setStyleSheet(
+            "background-color: #cba6f7; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
+        )
+        grid.addWidget(self.lockRotationBtn, 2, 0, 1, 2)
+        grid.addWidget(self.unlockRotationBtn, 2, 2, 1, 2)
+
+        # ── Row 3 ─ Setup Chrome geolocation (chạy 1 lần / sau khi clear) ─
+        self.setupChromeLocBtn = QPushButton("🌍 Setup Chrome Location (chạy 1 lần)")
+        self.setupChromeLocBtn.setStyleSheet(
             "background-color: #f9e2af; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
         )
-        grid.addWidget(self.syncGpsBtn, 2, 0, 1, 2)
+        grid.addWidget(self.setupChromeLocBtn, 3, 0, 1, 4)
 
-        self.manualGpsBtn = QPushButton("🎯 Set GPS thủ công")
-        self.manualGpsBtn.setStyleSheet(
-            "background-color: #fab387; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
-        )
-        grid.addWidget(self.manualGpsBtn, 2, 2, 1, 2)
-
-        # ── Row 3 ─────────────────────────────────────────────────
+        # ── Row 4 ─────────────────────────────────────────────────
         self.resetNormalBtn = QPushButton("⟲ Reset device")
         self.resetNormalBtn.setStyleSheet(
             "background-color: #94e2d5; color: #11111b; font-weight: bold; font-size: 13px; border-radius: 4px; padding: 8px;"
         )
-        grid.addWidget(self.resetNormalBtn, 3, 0, 1, 4)
+        grid.addWidget(self.resetNormalBtn, 4, 0, 1, 4)
 
         for col in range(4):
             grid.setColumnStretch(col, 1)
@@ -1351,13 +1631,14 @@ class ButtonPanel(QWidget):
         self.killAppsBtn.clicked.connect(self.main_app.killAppsSelected)
         self.clearChromeBtn.clicked.connect(self.main_app.clearChromeSelected)
 
-        self.airplaneBtn.clicked.connect(self.main_app.airplaneModeSelected)
+        self.setProxyBtn.clicked.connect(self.main_app.setProxySelected)
         self.removeProxyBtn.clicked.connect(self.main_app.removeProxySelected)
         self.reset3gBtn.clicked.connect(self.main_app.reset3GSelected)
         self.rebootBtn.clicked.connect(self.main_app.rebootSelected)
         self.resetNormalBtn.clicked.connect(self.main_app.resetToNormalSelected)
-        self.syncGpsBtn.clicked.connect(self.main_app.syncGpsByIpSelected)
-        self.manualGpsBtn.clicked.connect(self.main_app.setGpsManualSelected)
+        self.lockRotationBtn.clicked.connect(self.main_app.lockRotationSelected)
+        self.unlockRotationBtn.clicked.connect(self.main_app.unlockRotationSelected)
+        self.setupChromeLocBtn.clicked.connect(self.main_app.setupChromeLocationSelected)
         
         self.startBtn.clicked.connect(lambda: self.main_app.startAutomation(mode="search"))
         self.startGmailBtn.clicked.connect(lambda: self.main_app.startAutomation(mode="login_gmail"))
@@ -1634,102 +1915,3 @@ class BulkProxyDialog(QDialog):
         if not text:
             return []
         return [line.strip() for line in text.split("\n") if line.strip()]
-
-
-class ManualGpsDialog(QDialog):
-    """Dialog nhập tay lat,lng để set fake GPS."""
-
-    PRESETS = {
-        "Hà Nội":     (21.0285, 105.8542),
-        "TP.HCM":     (10.7769, 106.7009),
-        "Đà Nẵng":    (16.0544, 108.2022),
-        "Hải Phòng":  (20.8449, 106.6881),
-        "Cần Thơ":    (10.0452, 105.7469),
-        "Bắc Ninh":   (21.1861, 106.0763),
-        "Nha Trang":  (12.2388, 109.1967),
-    }
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Set GPS thủ công")
-        self.setMinimumWidth(420)
-        self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
-
-        layout = QVBoxLayout(self)
-        layout.setSpacing(12)
-        layout.setContentsMargins(18, 18, 18, 14)
-
-        info = QLabel("Nhập tọa độ GPS giả cho các thiết bị đã chọn:")
-        layout.addWidget(info)
-
-        # Preset combo
-        presetLayout = QHBoxLayout()
-        presetLayout.addWidget(QLabel("Preset:"))
-        self.presetCombo = QComboBox()
-        self.presetCombo.addItem("-- Chọn thành phố --", None)
-        for name, (lat, lon) in self.PRESETS.items():
-            self.presetCombo.addItem(f"{name} ({lat}, {lon})", (lat, lon))
-        self.presetCombo.currentIndexChanged.connect(self._onPresetChange)
-        presetLayout.addWidget(self.presetCombo)
-        layout.addLayout(presetLayout)
-
-        # Coords input
-        form = QFormLayout()
-        self.coordInput = QLineEdit()
-        self.coordInput.setPlaceholderText("21.0285,105.8542  (hoặc 21.0285 105.8542)")
-        form.addRow(QLabel("lat,lng:"), self.coordInput)
-        layout.addLayout(form)
-
-        hint = QLabel(
-            "💡 Lấy tọa độ: Google Maps → click chuột phải → click vào tọa độ để copy"
-        )
-        hint.setStyleSheet("color: #a6adc8; font-size: 11px;")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-
-        # Buttons
-        btnBox = QHBoxLayout()
-        btnBox.addStretch()
-        self.okBtn = QPushButton("Set GPS")
-        self.okBtn.setDefault(True)
-        self.okBtn.setStyleSheet("background-color: #f9e2af; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px 16px;")
-        self.cancelBtn = QPushButton("Hủy")
-        self.cancelBtn.setObjectName("dangerBtn")
-        btnBox.addWidget(self.okBtn)
-        btnBox.addWidget(self.cancelBtn)
-        layout.addLayout(btnBox)
-
-        self.okBtn.clicked.connect(self.accept)
-        self.cancelBtn.clicked.connect(self.reject)
-
-        self.setStyleSheet(parent.styleSheet() if parent else "")
-
-    def _onPresetChange(self, index):
-        data = self.presetCombo.itemData(index)
-        if data:
-            lat, lon = data
-            self.coordInput.setText(f"{lat},{lon}")
-
-    def getCoords(self):
-        """Parse input → (lat, lng) hoặc (None, None) nếu invalid."""
-        text = self.coordInput.text().strip()
-        if not text:
-            return None, None
-        # Hỗ trợ "lat,lng" hoặc "lat lng" hoặc "lat;lng"
-        for sep in [",", ";", " ", "\t"]:
-            if sep in text:
-                parts = text.split(sep)
-                break
-        else:
-            return None, None
-        parts = [p.strip() for p in parts if p.strip()]
-        if len(parts) < 2:
-            return None, None
-        try:
-            lat = float(parts[0])
-            lon = float(parts[1])
-            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-                return None, None
-            return lat, lon
-        except ValueError:
-            return None, None

@@ -91,8 +91,53 @@ def stop_postern(d):
         pass
 
 
+def _dismiss_first_launch(d, rounds=3):
+    """
+    Dismiss popup khi lần đầu mở Postern:
+      - Privacy policy / User agreement ('Agree', 'Accept', 'Đồng ý', '同意')
+      - Welcome screen
+      - Android 13+ notification permission
+      - 'Cannot request permission' dialog
+    """
+    AGREE_TEXTS = [
+        "Agree", "AGREE", "I Agree", "Accept", "ACCEPT", "Accept and continue",
+        "Đồng ý", "Chấp nhận", "Tôi đồng ý",
+        "同意", "接受", "允许",
+        "OK", "Ok", "Continue", "Got it", "Tiếp tục",
+        "Allow", "ALLOW", "Cho phép",
+    ]
+    DENY_NOTIF_TEXTS = [
+        "Don't allow", "Không cho phép", "Deny", "Từ chối",
+    ]
+    for _ in range(rounds):
+        clicked = False
+        # Notification permission Android 13+ → deny
+        for txt in DENY_NOTIF_TEXTS:
+            try:
+                el = d(text=txt)
+                if el.wait(timeout=0.4):
+                    el.click()
+                    clicked = True
+                    time.sleep(0.5)
+            except Exception:
+                pass
+        # Agree / accept / continue popups
+        for txt in AGREE_TEXTS:
+            try:
+                el = d(text=txt)
+                if el.wait(timeout=0.4):
+                    el.click()
+                    clicked = True
+                    time.sleep(0.5)
+                    break
+            except Exception:
+                pass
+        if not clicked:
+            break
+
+
 def open_postern(d):
-    """Mở Postern app, return True nếu mở thành công."""
+    """Mở Postern app, dismiss first-launch popup, return True nếu mở OK."""
     try:
         d.app_start(POSTERN_PKG, activity=".activity.MainActivity", stop=True)
     except Exception:
@@ -101,57 +146,136 @@ def open_postern(d):
         except Exception as e:
             print(f"[Postern] Cannot start: {e}")
             return False
-    time.sleep(2)
+
+    # Chờ app load xong (real phone có thể chậm hơn emulator)
+    time.sleep(3)
+
+    # Dismiss privacy/agreement/welcome nếu có
+    _dismiss_first_launch(d, rounds=3)
+    time.sleep(0.8)
+
+    # Verify Postern đã ở foreground
+    try:
+        cur = d.app_current()
+        pkg = cur.get("package", "") if isinstance(cur, dict) else ""
+        if pkg and POSTERN_PKG not in pkg:
+            print(f"[Postern] open_postern: foreground='{pkg}' (expected {POSTERN_PKG})")
+    except Exception:
+        pass
+
+    # Dump UI state sau khi mở → giúp debug nếu drawer/proxy list fail
+    _dump_visible(d, "after_open")
     return True
 
 
+def _dump_visible(d, tag=""):
+    """In ra toàn bộ text/content-desc đang hiển thị — dùng để debug khi fail."""
+    try:
+        print(f"[Postern][DUMP {tag}] --- visible elements ---")
+        for el in d.xpath("//*").all():
+            try:
+                attrs = el.attrib or {}
+                txt = attrs.get("text", "").strip()
+                desc = attrs.get("content-desc", "").strip()
+                rid = attrs.get("resource-id", "").strip()
+                if txt or desc:
+                    print(f"  text='{txt}' desc='{desc}' id='{rid}'")
+            except Exception:
+                pass
+        print(f"[Postern][DUMP {tag}] --- end ---")
+    except Exception as e:
+        print(f"[Postern][DUMP {tag}] err: {e}")
+
+
 def open_drawer(d):
-    """Mở side menu (drawer) của Postern."""
-    # Thử click hamburger button
-    try:
-        # ImageButton là drawer toggle thường thấy
-        btn = d(description="Open navigation drawer")
-        if btn.exists:
-            btn.click()
-            time.sleep(0.8)
-            return True
-    except Exception:
-        pass
-    try:
-        btn = d(descriptionContains="navigation")
-        if btn.exists:
-            btn.click()
-            time.sleep(0.8)
-            return True
-    except Exception:
-        pass
-    # Fallback: swipe từ trái mép vô
-    try:
-        w, h = d.window_size()
-        d.swipe(5, h // 2, w // 2, h // 2, duration=0.2)
-        time.sleep(0.8)
-        return True
-    except Exception:
-        pass
+    """Mở side menu (drawer) của Postern — thử nhiều cách, retry 2 lần."""
+    for attempt in range(2):
+        # 1. Click hamburger button theo content-desc
+        try:
+            btn = d(description="Open navigation drawer")
+            if btn.exists:
+                btn.click()
+                time.sleep(1.0)
+                return True
+        except Exception:
+            pass
+        try:
+            btn = d(descriptionContains="navigation")
+            if btn.exists:
+                btn.click()
+                time.sleep(1.0)
+                return True
+        except Exception:
+            pass
+        # 2. Tap góc trên trái (toolbar hamburger thường ở (0..100, 80..160))
+        try:
+            d.click(60, 110)
+            time.sleep(1.0)
+            # Check drawer đã mở chưa: tìm 1 menu item typical
+            for probe in ["Home", "Proxy", "Rules", "Setting", "About",
+                          "代理", "规则", "设置", "首页"]:
+                try:
+                    if d(textContains=probe).exists:
+                        return True
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        # 3. Swipe từ mép trái vô
+        try:
+            w, h = d.window_size()
+            d.swipe(5, h // 2, int(w * 0.7), h // 2, duration=0.25)
+            time.sleep(1.0)
+            for probe in ["Home", "Proxy", "Rules", "Setting", "About",
+                          "代理", "规则", "设置", "首页"]:
+                try:
+                    if d(textContains=probe).exists:
+                        return True
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        time.sleep(0.5)
     return False
 
 
 def goto_proxy_list(d):
-    """Vào màn hình Proxy List."""
-    open_drawer(d)
-    return _click_text(d, ["Proxy List", "Proxy", "代理列表", "代理"], timeout=2)
+    """Vào màn hình Proxy List — thử nhiều label + dump UI nếu fail."""
+    if not open_drawer(d):
+        print("[Postern] open_drawer() fail")
+        _dump_visible(d, "drawer_fail")
+        return False
+
+    labels = [
+        "Proxy List", "Proxy list", "PROXY LIST",
+        "Proxies", "Proxy", "Proxy Server", "Proxy server",
+        "代理列表", "代理",
+    ]
+    if _click_text(d, labels, timeout=2):
+        time.sleep(0.8)
+        return True
+
+    print(f"[Postern] goto_proxy_list: không thấy label nào trong {labels}")
+    _dump_visible(d, "proxy_list_fail")
+    return False
 
 
 def goto_rules(d):
     """Vào màn hình Rules."""
-    open_drawer(d)
-    return _click_text(d, ["Rules", "Rule List", "规则列表", "规则"], timeout=2)
+    if not open_drawer(d):
+        return False
+    labels = [
+        "Rules", "Rule", "Rule List", "RULES",
+        "规则列表", "规则",
+    ]
+    return _click_text(d, labels, timeout=2)
 
 
 def goto_home(d):
     """Về màn hình Home."""
-    open_drawer(d)
-    return _click_text(d, ["Home", "首页", "主页"], timeout=2)
+    if not open_drawer(d):
+        return False
+    return _click_text(d, ["Home", "HOME", "首页", "主页"], timeout=2)
 
 
 def add_proxy(d, proxy_str, proxy_type="http", title=None):
@@ -351,31 +475,31 @@ def smart_set_proxy(serial, proxy_str, proxy_type="http", status_callback=None):
             except Exception:
                 pass
 
+    # BẮT BUỘC Postern cho mọi proxy — không fallback system (Chrome sẽ bắt auth)
     try:
         d = u2.connect(serial)
     except Exception as e:
-        print(f"[{serial}] u2 connect err: {e}")
-        # Fallback hẳn sang system
-        RealPhone.change_proxy(serial, proxy_str, proxy_type)
-        return True, "system"
+        _status("u2 connect fail - khong setup duoc Postern")
+        print(f"[{serial}] u2 connect err: {e} -> fail, bat buoc Postern")
+        return False, "u2_fail"
 
-    if is_postern_installed(d):
-        _status(f"Setup Postern [{proxy_type.upper()}]...")
-        try:
-            ok = setup_postern_proxy(d, proxy_str, proxy_type)
-            if ok:
-                return True, "postern"
-        except Exception as e:
-            print(f"[{serial}] Postern setup err: {e}")
+    if not is_postern_installed(d):
+        _status("Chua cai Postern - bat buoc cai app nay")
+        print(f"[{serial}] Postern chua cai -> fail. "
+              f"Bat buoc cai Postern (com.tunnelworkshop.postern) de route proxy.")
+        return False, "no_postern"
 
-    # Fallback system settings
-    _status(f"Fallback system proxy [{proxy_type.upper()}]...")
+    _status(f"Setup Postern [{proxy_type.upper()}]...")
     try:
-        RealPhone.change_proxy(serial, proxy_str, proxy_type)
-        return True, "system"
+        ok = setup_postern_proxy(d, proxy_str, proxy_type)
+        if ok:
+            return True, "postern"
     except Exception as e:
-        print(f"[{serial}] System proxy err: {e}")
-        return False, "failed"
+        print(f"[{serial}] Postern setup err: {e}")
+
+    _status("Postern setup fail")
+    print(f"[{serial}] Postern setup fail -> khong fallback system")
+    return False, "postern_failed"
 
 
 def setup_postern_proxy(d, proxy_str, proxy_type="http", clear_old=True):

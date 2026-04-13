@@ -13,7 +13,6 @@ Yêu cầu:
 - Phải bật Mock Location: Settings → Developer Options → Select mock location app → chọn Lexa
 - ADB grant: appops set com.lexa.fakegps android:mock_location allow
 """
-import os
 import random
 import time
 import uiautomator2 as u2
@@ -22,64 +21,46 @@ from utils.cb_helper import ADB
 LEXA_PKG = "com.lexa.fakegps"
 LEXA_ACTIVITY = ".ui.Main"  # Activity đúng (không phải .MainActivity)
 
-# File toạ độ random — đặt ở root project (cạnh main.py / config.json)
-GPS_COORDS_FILE = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    "gps_coords.txt",
-)
-_COORDS_CACHE = None  # cache list parse từ file để khỏi đọc lại mỗi lần
+_COORDS_CACHE = []  # list[(lat, lon)] — set qua set_coords_from_text() từ GUI
 
 
-def load_random_coords(filepath=None, force_reload=False):
+def set_coords_from_text(text):
     """
-    Đọc file gps_coords.txt → list[(lat, lon)].
-    Bỏ dòng trống và dòng comment (bắt đầu '#'). Cache vào _COORDS_CACHE.
+    Parse multiline text 'lat,lon' / 'lat lon' / 'lat;lon' → cache in-memory.
+    Bỏ dòng trống, dòng comment (#), và dòng invalid.
     """
     global _COORDS_CACHE
-    if _COORDS_CACHE is not None and not force_reload:
-        return _COORDS_CACHE
-
-    fp = filepath or GPS_COORDS_FILE
     coords = []
-    if not os.path.exists(fp):
-        print(f"[GPS] coords file not found: {fp}")
-        _COORDS_CACHE = []
-        return _COORDS_CACHE
-
-    try:
-        with open(fp, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                parts = line.split(",")
-                if len(parts) < 2:
-                    continue
-                try:
-                    lat = float(parts[0].strip())
-                    lon = float(parts[1].strip())
-                    coords.append((lat, lon))
-                except ValueError:
-                    continue
-    except Exception as e:
-        print(f"[GPS] read coords file error: {e}")
-
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        for sep in [",", ";", "\t", " "]:
+            if sep in line:
+                parts = line.split(sep)
+                break
+        else:
+            continue
+        parts = [p.strip() for p in parts if p.strip()]
+        if len(parts) < 2:
+            continue
+        try:
+            lat = float(parts[0])
+            lon = float(parts[1])
+        except ValueError:
+            continue
+        if -90 <= lat <= 90 and -180 <= lon <= 180:
+            coords.append((lat, lon))
     _COORDS_CACHE = coords
-    print(f"[GPS] loaded {len(coords)} coords from {fp}")
-    return _COORDS_CACHE
+    print(f"[GPS] loaded {len(coords)} coords từ Setting")
+    return coords
 
 
-def pick_random_coord(filepath=None):
-    """Random.choice() 1 toạ độ từ file. Trả về (lat, lon) hoặc None."""
-    coords = load_random_coords(filepath)
-    if not coords:
+def pick_random_coord():
+    """Random.choice() 1 toạ độ từ cache. Trả về (lat, lon) hoặc None."""
+    if not _COORDS_CACHE:
         return None
-    return random.choice(coords)
-
-
-def reload_coords_file():
-    """Force reload cache (gọi sau khi user sửa file gps_coords.txt)."""
-    return load_random_coords(force_reload=True)
+    return random.choice(_COORDS_CACHE)
 
 
 def is_lexa_installed(d):
@@ -415,12 +396,12 @@ def setup_fake_gps_by_ip(serial, proxy_or_ip):
 
 def setup_fake_gps_random(serial):
     """
-    Set fake GPS bằng toạ độ random từ gps_coords.txt.
+    Set fake GPS bằng toạ độ random từ list cấu hình ở Setting tab.
     Trả về (success: bool, info: dict|None) — info có lat/lon/source.
     """
     coord = pick_random_coord()
     if not coord:
-        print(f"[Lexa] Random coords file empty or missing")
+        print(f"[Lexa] Danh sách toạ độ random trống — nhập ở tab Cài Đặt")
         return False, None
     lat, lon = coord
 
@@ -444,7 +425,7 @@ def setup_fake_gps_smart(serial, proxy_or_ip, gps_mode="ip"):
     """
     Wrapper chính: chọn flow GPS theo mode của từng phone.
       - 'ip'         : lookup IP của proxy → set GPS theo vị trí thật của IP
-      - 'random_file': random 1 toạ độ từ gps_coords.txt
+      - 'random_file': random 1 toạ độ từ list nhập ở Setting tab
     Trả về (success, info_dict).
     """
     if gps_mode == "random_file":

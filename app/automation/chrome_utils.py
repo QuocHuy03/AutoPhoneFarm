@@ -248,8 +248,9 @@ def dismiss_location_popup(d, emulator_name=""):
          → BẤM 'Để sau' (đã grant geolocation rồi nên không cần popup này nữa).
     """
     ALLOW_GEO_TEXTS = [
+        "Cho phép mỗi khi truy cập trang web",  # permanent grant - ưu tiên cao nhất
+        "Allow on every visit",
         "Cho phép lần này",
-        "Cho phép mỗi khi truy cập trang web",
         "Allow this time",
         "Allow while using the app",
         "While using the app",

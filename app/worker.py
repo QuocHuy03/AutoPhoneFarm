@@ -91,14 +91,11 @@ class Worker(QObject):
                     )
                     if new_proxy:
                         self._emit(f"{progress_rep} Setting proxy: {new_proxy}")
-                        # Smart set: Postern → fallback system
-                        from app.automation.postern_helper import smart_set_proxy
-                        ok, proxy_method = smart_set_proxy(
-                            self.serial, new_proxy, "http",
-                            status_callback=lambda m: self._emit(m)
-                        )
-                        if ok:
-                            self._emit(f"{progress_rep} Proxy ON ({proxy_method})")
+                        try:
+                            RealPhone.change_proxy(self.serial, new_proxy, "http")
+                            self._emit(f"{progress_rep} Proxy ON (sys)")
+                        except Exception as e:
+                            print(f"[{self.serial}] change_proxy err: {e}")
                         # Cập nhật cột Proxy/IP trên giao diện
                         self.proxy_update.emit(self.serial, new_proxy)
                         random_sleep(2, 4)
@@ -118,14 +115,11 @@ class Worker(QObject):
                     if rep == 0:
                         if self.proxy:
                             self._emit(f"Setting Proxy [{self.proxy_type.upper()}]: {self.proxy}")
-                            # Smart set: Postern → fallback system
-                            from app.automation.postern_helper import smart_set_proxy
-                            ok, proxy_method = smart_set_proxy(
-                                self.serial, self.proxy, self.proxy_type,
-                                status_callback=lambda m: self._emit(m)
-                            )
-                            if ok:
-                                self._emit(f"Proxy ON ({proxy_method})")
+                            try:
+                                RealPhone.change_proxy(self.serial, self.proxy, self.proxy_type)
+                                self._emit(f"Proxy ON (sys) [{self.proxy_type.upper()}]")
+                            except Exception as e:
+                                print(f"[{self.serial}] change_proxy err: {e}")
                             # Cập nhật cột Proxy/IP trên giao diện
                             self.proxy_update.emit(self.serial, self.proxy)
                         else:
