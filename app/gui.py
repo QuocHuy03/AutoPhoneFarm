@@ -1108,30 +1108,67 @@ class MainApp(QMainWindow):
 
             # 5.5. Scroll xuống bottom của trang Google → click "Cập nhật vị trí"
             #      → đây là cách trigger popup geolocation chuẩn nhất
+            #      Dùng `adb shell input swipe` thay cho d.swipe() vì shell user có
+            #      INJECT_EVENTS permission, tránh SecurityException khi có overlay.
             self.updateDeviceStatus(serial, "Scroll -> Cap nhat vi tri...")
+            UPDATE_LOC_TEXTS = ["Cập nhật vị trí", "Update location", "Cập nhật"]
             try:
                 w, h = d.window_size()
-                # Scroll xuống bottom: swipe lên nhiều lần
-                for _ in range(6):
-                    d.swipe(w // 2, int(h * 0.8), w // 2, int(h * 0.2), duration=0.15)
-                    time.sleep(0.4)
-                time.sleep(0.8)
+                x_mid = w // 2
+                y1 = int(h * 0.8)
+                y2 = int(h * 0.2)
 
-                # Click link "Cập nhật vị trí" (footer Google search result)
-                clicked_update = False
-                for txt in ["Cập nhật vị trí", "Update location", "Cập nhật"]:
+                def _shell_swipe():
                     try:
-                        el = d(textContains=txt)
-                        if el.wait(timeout=2):
+                        d.shell(f"input swipe {x_mid} {y1} {x_mid} {y2} 200")
+                    except Exception:
+                        try:
+                            d.swipe(x_mid, y1, x_mid, y2, duration=0.2)
+                        except Exception as _e:
+                            print(f"[{serial}] swipe fallback err: {_e}")
+
+                def _find_update_el():
+                    for txt in UPDATE_LOC_TEXTS:
+                        try:
+                            el = d(textContains=txt)
+                            if el.exists:
+                                return el, txt
+                        except Exception:
+                            pass
+                    return None, None
+
+                # Scroll-until-found: tối đa 12 lần swipe, dừng ngay khi thấy text
+                clicked_update = False
+                for i in range(12):
+                    el, txt = _find_update_el()
+                    if el is not None:
+                        try:
                             el.click()
                             clicked_update = True
-                            print(f"[{serial}] Clicked '{txt}' → trigger geolocation popup")
+                            print(f"[{serial}] Clicked '{txt}' → trigger geolocation popup (sau {i} swipe)")
                             time.sleep(2)
                             break
-                    except Exception:
-                        pass
+                        except Exception as e:
+                            print(f"[{serial}] click '{txt}' err: {e}")
+                    _shell_swipe()
+                    time.sleep(0.4)
+
+                # Sau loop: thử lần cuối bằng wait
                 if not clicked_update:
-                    print(f"[{serial}] ⚠ Không thấy 'Cập nhật vị trí' — có thể trang chưa load xong")
+                    for txt in UPDATE_LOC_TEXTS:
+                        try:
+                            el = d(textContains=txt)
+                            if el.wait(timeout=2):
+                                el.click()
+                                clicked_update = True
+                                print(f"[{serial}] Clicked '{txt}' (final attempt)")
+                                time.sleep(2)
+                                break
+                        except Exception:
+                            pass
+
+                if not clicked_update:
+                    print(f"[{serial}] ⚠ Không thấy 'Cập nhật vị trí' sau khi scroll — có thể trang chưa load xong")
             except Exception as e:
                 print(f"[{serial}] Scroll/click Cập nhật vị trí err: {e}")
 
