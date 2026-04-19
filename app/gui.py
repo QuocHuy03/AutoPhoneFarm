@@ -93,7 +93,6 @@ class MainApp(QMainWindow):
         self.clear_chrome = True
         self.gps_use_random = False
         self.gps_coords_text = "21.0285,105.8542\n10.7769,106.7009\n16.0544,108.2022"
-        self.gmail_list = ""
         self.device_config = {}
 
         if os.path.exists(self.config_file):
@@ -110,7 +109,6 @@ class MainApp(QMainWindow):
                 self.clear_chrome = cfg.get("clear_chrome", True)
                 self.gps_use_random = cfg.get("gps_use_random", False)
                 self.gps_coords_text = cfg.get("gps_coords_text", self.gps_coords_text)
-                self.gmail_list = cfg.get("gmail_list", "")
                 self.device_config = cfg.get("device_config", {})
             except Exception:
                 pass
@@ -129,7 +127,6 @@ class MainApp(QMainWindow):
             "clear_chrome": self.clearChromeCb.isChecked() if hasattr(self, 'clearChromeCb') else self.clear_chrome,
             "gps_use_random": self.gpsRandomCb.isChecked() if hasattr(self, 'gpsRandomCb') else self.gps_use_random,
             "gps_coords_text": self.gpsCoordsArea.toPlainText() if hasattr(self, 'gpsCoordsArea') else self.gps_coords_text,
-            "gmail_list": self.gmailInputArea.toPlainText() if hasattr(self, 'gmailInputArea') else self.gmail_list,
             "device_config": self._getDeviceConfigs(),
         }
         with open(self.config_file, "w", encoding="utf-8") as f:
@@ -143,12 +140,10 @@ class MainApp(QMainWindow):
                 continue
             serial = serial_item.text()
             data_col = self.tableWidget.item(row, 4).text() if self.tableWidget.item(row, 4) else ""
-            gmail_col = self.tableWidget.item(row, 5).text() if self.tableWidget.item(row, 5) else ""
-            
+
             if serial not in configs:
                 configs[serial] = {}
             configs[serial]["data"] = data_col
-            configs[serial]["gmail"] = gmail_col
         return configs
 
     # ─────────────────────────────────────────────────────────────────
@@ -167,10 +162,6 @@ class MainApp(QMainWindow):
         self.clickAdsTab = QWidget()
         self.tabs.addTab(self.clickAdsTab, "Click Ads")
         self.initClickAdsTab()
-
-        self.gmailTab = QWidget()
-        self.tabs.addTab(self.gmailTab, "Account Gmail")
-        self.initGmailTab()
 
         self.settingTab = QWidget()
         self.tabs.addTab(self.settingTab, "Cài đặt")
@@ -204,12 +195,12 @@ class MainApp(QMainWindow):
         topLayout.addWidget(scanBtn)
         layout.addLayout(topLayout)
 
-        # Table: Chọn | Serial | Model | Proxy/IP | Dữ liệu | Gmail | Trạng thái | Hành động
+        # Table: Chọn | Serial | Model | Proxy/IP | Dữ liệu | Trạng thái | Hành động
         self.tableWidget = QTableWidget()
-        self.tableWidget.setColumnCount(8)
+        self.tableWidget.setColumnCount(7)
         self.tableWidget.setHorizontalHeaderLabels([
             "Chọn", "Serial", "Model",
-            "Proxy / IP", "Dữ liệu (Key|Domain)", "Gmail (Email|Pass)", "Trạng thái", "Hành động"
+            "Proxy / IP", "Dữ liệu (Key|Domain)", "Trạng thái", "Hành động"
         ])
         self.tableWidget.horizontalHeader().setDefaultAlignment(Qt.AlignCenter)
         self.tableWidget.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
@@ -268,38 +259,6 @@ class MainApp(QMainWindow):
         exec_layout.addWidget(self.startAdsBtn)
         exec_layout.addWidget(self.stopAdsBtn)
         layout.addLayout(exec_layout)
-
-        layout.addStretch()
-
-    # ─────────────────────────────────────────────────────────────────
-    #  TAB: GMAIL
-    # ─────────────────────────────────────────────────────────────────
-    def initGmailTab(self):
-        layout = QVBoxLayout()
-        self.gmailTab.setLayout(layout)
-
-        gmailGroupBox = QGroupBox("Danh sách tài khoản Gmail")
-        gmailLayout = QVBoxLayout()
-        gmailGroupBox.setLayout(gmailLayout)
-        gmailLayout.addWidget(QLabel("Mỗi dòng một mục (Định dạng: Email|Pass|2FA hoặc Email|Pass|Recovery|2FA):"))
-        self.gmailInputArea = QTextEdit()
-        self.gmailInputArea.setPlaceholderText("hquynhtuyet@gmail.com|MatKhau123|Secret2FA")
-        self.gmailInputArea.setPlainText(self.gmail_list)
-        gmailLayout.addWidget(self.gmailInputArea)
-        layout.addWidget(gmailGroupBox)
-
-        btnLayout = QHBoxLayout()
-        applyGmailBtn = QPushButton("Áp dụng Gmail cho hàng đã chọn")
-        applyGmailBtn.clicked.connect(self.applyGmailToDevices)
-        saveGmailBtn = QPushButton("Lưu cấu hình")
-        saveGmailBtn.clicked.connect(self.saveConfig)
-        
-        # Tự động lưu khi sửa text
-        self.gmailInputArea.textChanged.connect(self.saveConfig)
-
-        btnLayout.addWidget(applyGmailBtn)
-        btnLayout.addWidget(saveGmailBtn)
-        layout.addLayout(btnLayout)
 
         layout.addStretch()
 
@@ -468,13 +427,9 @@ class MainApp(QMainWindow):
             item_data = QTableWidgetItem(saved.get("data", ""))
             item_data.setTextAlignment(Qt.AlignCenter)
             self.tableWidget.setItem(row, 4, item_data)
-            # Col 5: Gmail
-            item_gmail = QTableWidgetItem(saved.get("gmail", ""))
-            item_gmail.setTextAlignment(Qt.AlignCenter)
-            self.tableWidget.setItem(row, 5, item_gmail)
-            # Col 6: Status
-            self._setReadOnly(row, 6, "Chưa khởi động", center=True)
-            # Col 7: Action Button
+            # Col 5: Status
+            self._setReadOnly(row, 5, "Chưa khởi động", center=True)
+            # Col 6: Action Button
             action_widget = QWidget()
             action_widget.setObjectName("cellContainer")
             action_layout = QHBoxLayout(action_widget)
@@ -483,7 +438,7 @@ class MainApp(QMainWindow):
             btn_proxy.clicked.connect(lambda checked, s=serial: self.openProxyDialog(s))
             action_layout.addWidget(btn_proxy)
             action_layout.setAlignment(Qt.AlignCenter)
-            self.tableWidget.setCellWidget(row, 7, action_widget)
+            self.tableWidget.setCellWidget(row, 6, action_widget)
 
     def _setReadOnly(self, row, col, text, center=False):
         item = QTableWidgetItem(text)
@@ -517,7 +472,7 @@ class MainApp(QMainWindow):
     def updateDeviceStatus(self, serial, status):
         for row, dev in enumerate(self.devices):
             if dev["serial"] == serial:
-                item = self.tableWidget.item(row, 6) # Column 6 is Trạng thái
+                item = self.tableWidget.item(row, 5) # Column 5 is Trạng thái
                 if item:
                     item.setText(status)
                     item.setTextAlignment(Qt.AlignCenter)
@@ -580,7 +535,7 @@ class MainApp(QMainWindow):
             t.start()
 
     def checkIPSelected(self):
-        """Check current public IP of selected devices."""
+        """Check IP qua shell curl (đi qua Tun2TAP VPN), KHÔNG mở Chrome."""
         if not self.selected_devices:
             QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
             return
@@ -588,17 +543,12 @@ class MainApp(QMainWindow):
             serial = dev["serial"]
             self.updateDeviceStatus(serial, "Checking IP...")
             def do_check(s=serial):
-                # 1. Wake screen
-                RealPhone.wake_up(s)
-                time.sleep(0.5)
-                # 2. Mở Chrome vào trang check IP để user thấy trực quan
-                ADB.run(s, 'shell am start -a android.intent.action.VIEW -d "https://api.ipify.org" com.android.chrome', timeout=10)
-                time.sleep(4)  # Chờ Chrome load xong
-                # 3. Lấy IP qua shell
                 ip = RealPhone.check_ip(s)
-                self.updateDeviceStatus(s, f"IP: {ip}")
-                # Emit signal → _updateProxyCell chạy trên main thread (thread-safe)
-                self.proxy_cell_update.emit(s, ip)
+                if ip and not ip.startswith("ERROR"):
+                    self.updateDeviceStatus(s, f"IP: {ip}")
+                    self.proxy_cell_update.emit(s, ip)
+                else:
+                    self.updateDeviceStatus(s, "Check IP fail")
             t = threading.Thread(target=do_check, daemon=True)
             t.start()
 
@@ -613,101 +563,27 @@ class MainApp(QMainWindow):
                     item.setTextAlignment(Qt.AlignCenter)
                 break
 
-    def setProxySelected(self):
-        """
-        Set system proxy + mở Chrome + auto-fill popup Proxy Authentication.
-        Flow:
-          1. RealPhone.change_proxy (ADB system settings)
-          2. Force-stop Chrome, mở lại với URL blank
-          3. Chrome hiện popup 'Proxy requires authentication' → handle_proxy_auth
-             tự điền user/pass + click Sign in
-        """
-        if not self.selected_devices:
-            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
-            return
-        for dev in self.selected_devices:
-            serial = dev["serial"]
-            cfg = self.device_config.get(serial, {})
-            proxy_val = cfg.get("proxy", "")
-            proxy_type = cfg.get("proxy_type", "http")
-            if not proxy_val:
-                self.updateDeviceStatus(serial, "Chua co proxy trong config")
-                continue
-            self.updateDeviceStatus(serial, f"Set Proxy [{proxy_type.upper()}]...")
-            t = threading.Thread(
-                target=self._do_set_proxy_with_chrome_auth,
-                args=(serial, proxy_val, proxy_type),
-                daemon=True,
-            )
-            t.start()
-
-    def _do_set_proxy_with_chrome_auth(self, serial, proxy_val, proxy_type):
-        """Worker: set system proxy → open Chrome → auto fill proxy auth popup."""
-        import uiautomator2 as u2
-        from app.automation.chrome_utils import handle_proxy_auth
-
-        CHROME_PKG = "com.android.chrome"
-
-        # 1. Set system proxy qua ADB
-        try:
-            RealPhone.change_proxy(serial, proxy_val, proxy_type)
-            self.proxy_cell_update.emit(serial, f"[SYS-{proxy_type.upper()}] {proxy_val}")
-            self.updateDeviceStatus(serial, "Proxy set -> mo Chrome...")
-            print(f"[{serial}] System proxy set: {proxy_val}")
-        except Exception as e:
-            print(f"[{serial}] change_proxy err: {e}")
-            self.updateDeviceStatus(serial, "Proxy fail")
-            return
-
-        time.sleep(1.0)
-
-        # 2. Force-stop Chrome rồi mở lại để trigger proxy auth popup
-        try:
-            ADB.run(serial, f"shell am force-stop {CHROME_PKG}")
-            time.sleep(0.8)
-            url = "https://www.google.com"
-            ADB.run(serial, f'shell am start -a android.intent.action.VIEW '
-                            f'-d "{url}" -n {CHROME_PKG}/com.google.android.apps.chrome.Main')
-            time.sleep(4)
-        except Exception as e:
-            print(f"[{serial}] open Chrome err: {e}")
-            self.updateDeviceStatus(serial, "Chrome open err")
-            return
-
-        # 3. Connect u2 + auto fill proxy auth popup (nếu proxy có user:pass)
-        try:
-            d = u2.connect(serial)
-        except Exception as e:
-            print(f"[{serial}] u2 connect err: {e}")
-            self.updateDeviceStatus(serial, "u2 connect err")
-            return
-
-        if proxy_val.count(":") >= 3:
-            self.updateDeviceStatus(serial, "Fill Proxy Auth...")
-            try:
-                handle_proxy_auth(d, proxy_val, emulator_name=serial)
-                self.updateDeviceStatus(serial, f"Proxy OK [{proxy_type.upper()}] - auth filled")
-            except Exception as e:
-                print(f"[{serial}] handle_proxy_auth err: {e}")
-                self.updateDeviceStatus(serial, "Auth fill err")
-        else:
-            self.updateDeviceStatus(serial, f"Proxy OK [{proxy_type.upper()}] - no auth")
-
     def removeProxySelected(self):
-        """Remove proxy from selected devices."""
+        """Tắt Tun2TAP + xóa luôn system proxy cũ (nếu còn sót lại từ test trước)."""
         if not self.selected_devices:
             QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
             return
+        from app.automation import tun2tap_helper
         for dev in self.selected_devices:
             serial = dev["serial"]
             self.updateDeviceStatus(serial, "Removing proxy...")
             def do_remove(s=serial):
-                RealPhone.remove_proxy(s)
-                # Xóa proxy khỏi config
+                # 1. Tắt Tun2TAP VPN
+                tun2tap_helper.force_stop(s)
+                # 2. Xóa system proxy cũ (Chrome popup auth là do nó)
+                try:
+                    RealPhone.remove_proxy(s)
+                except Exception as e:
+                    print(f"[{s}] remove_proxy err: {e}")
                 if s in self.device_config:
                     self.device_config[s]["proxy"] = ""
                 self.proxy_cell_update.emit(s, "None")
-                self.updateDeviceStatus(s, "Proxy Removed ✓")
+                self.updateDeviceStatus(s, "Proxy đã clear ✓")
             t = threading.Thread(target=do_remove, daemon=True)
             t.start()
 
@@ -720,12 +596,17 @@ class MainApp(QMainWindow):
             serial = dev["serial"]
             self.updateDeviceStatus(serial, "Đang reset device...")
             def do_reset(s=serial):
-                # 1. Gỡ proxy
-                RealPhone.remove_proxy(s)
+                # 1. Tắt Tun2TAP + xóa system proxy cũ
+                from app.automation import tun2tap_helper
+                tun2tap_helper.force_stop(s)
+                try:
+                    RealPhone.remove_proxy(s)
+                except Exception as e:
+                    print(f"[{s}] remove_proxy err: {e}")
                 if s in self.device_config:
                     self.device_config[s]["proxy"] = ""
                 self.proxy_cell_update.emit(s, "None")
-                print(f"[{s}] Reset: Proxy removed")
+                print(f"[{s}] Reset: Proxy + Tun2TAP cleared")
                 # 2. Khôi phục bàn phím
                 RealPhone.restore_keyboard(s)
                 print(f"[{s}] Reset: Keyboard restored")
@@ -934,36 +815,6 @@ class MainApp(QMainWindow):
         text = self.gpsCoordsArea.toPlainText() if hasattr(self, 'gpsCoordsArea') else self.gps_coords_text
         return set_coords_from_text(text)
 
-    def lockRotationSelected(self):
-        """Khoá xoay portrait native — tắt cả overlay của ahapps để Chrome popup geolocation hiện được."""
-        if not self.selected_devices:
-            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
-            return
-        for dev in self.selected_devices:
-            serial = dev["serial"]
-            self.updateDeviceStatus(serial, "Khoá xoay...")
-            def do_lock(s=serial):
-                ADB.run(s, "shell appops set ahapps.controlthescreenorientation SYSTEM_ALERT_WINDOW deny")
-                ADB.run(s, "shell settings put system accelerometer_rotation 0")
-                ADB.run(s, "shell settings put system user_rotation 0")
-                self.updateDeviceStatus(s, "🔒 Đã khoá portrait")
-            t = threading.Thread(target=do_lock, daemon=True)
-            t.start()
-
-    def unlockRotationSelected(self):
-        """Mở lại auto-rotate."""
-        if not self.selected_devices:
-            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
-            return
-        for dev in self.selected_devices:
-            serial = dev["serial"]
-            self.updateDeviceStatus(serial, "Mở xoay...")
-            def do_unlock(s=serial):
-                ADB.run(s, "shell settings put system accelerometer_rotation 1")
-                self.updateDeviceStatus(s, "🔓 Auto-rotate ON")
-            t = threading.Thread(target=do_unlock, daemon=True)
-            t.start()
-
     def setupChromeLocationSelected(self):
         """
         Pre-grant Chrome geolocation cho google.com — chạy 1 lần sau khi clear Chrome.
@@ -1025,21 +876,27 @@ class MainApp(QMainWindow):
             else:
                 self.updateDeviceStatus(serial, "⚠ Lexa GPS fail → vẫn tiếp tục Chrome")
 
-            # 0.5. Set system proxy qua ADB TRƯỚC khi mở Chrome.
-            #      Chrome sẽ hiện popup auth nếu proxy có user:pass → auto fill
-            #      bằng handle_proxy_auth() sau khi mở Chrome.
+            # 0.5. Setup proxy qua Tun2TAP TRƯỚC khi mở Chrome.
             proxy_type = cfg.get("proxy_type", "http")
             if proxy:
-                self.updateDeviceStatus(serial, f"Set Proxy [{proxy_type.upper()}]...")
+                self.updateDeviceStatus(serial, f"Tun2TAP setup [{proxy_type.upper()}]...")
                 try:
-                    RealPhone.change_proxy(serial, proxy, proxy_type)
-                    self.proxy_cell_update.emit(serial, f"[SYS-{proxy_type.upper()}] {proxy}")
-                    self.updateDeviceStatus(serial, f"Proxy OK -> mo Chrome...")
-                    print(f"[{serial}] System proxy set OK")
-                    time.sleep(1.0)
+                    import uiautomator2 as u2
+                    from app.automation import tun2tap_helper
+                    d_tmp = u2.connect(serial)
+                    ok = tun2tap_helper.setup_and_connect(
+                        d_tmp, proxy, proxy_type, emulator_name=serial,
+                    )
+                    if ok:
+                        self.proxy_cell_update.emit(serial, f"[TUN-{proxy_type.upper()}] {proxy}")
+                        self.updateDeviceStatus(serial, f"Tun2TAP OK -> mo Chrome...")
+                        print(f"[{serial}] Tun2TAP connected OK")
+                        time.sleep(1.0)
+                    else:
+                        self.updateDeviceStatus(serial, "Tun2TAP fail -> van tiep tuc Chrome")
                 except Exception as e:
-                    print(f"[{serial}] change_proxy err: {e}")
-                    self.updateDeviceStatus(serial, "Proxy err -> van tiep tuc Chrome")
+                    print(f"[{serial}] Tun2TAP setup err: {e}")
+                    self.updateDeviceStatus(serial, "Tun2TAP err -> van tiep tuc Chrome")
             else:
                 print(f"[{serial}] Khong co proxy -> bo qua Set Proxy")
 
@@ -1069,16 +926,6 @@ class MainApp(QMainWindow):
 
             # 5. Connect uiautomator2 và auto-click "Cho phép" trên popup
             d = u2.connect(serial)
-
-            # 5pre. Auto-fill popup Proxy Authentication của Chrome nếu proxy
-            #       có user:pass (chrome_utils.handle_proxy_auth xử lý sẵn).
-            if proxy and proxy.count(":") >= 3:
-                self.updateDeviceStatus(serial, "Fill Proxy Auth...")
-                try:
-                    from app.automation.chrome_utils import handle_proxy_auth
-                    handle_proxy_auth(d, proxy, emulator_name=serial)
-                except Exception as e:
-                    print(f"[{serial}] handle_proxy_auth err: {e}")
 
             # 5a. Chrome welcome screen — BẮT BUỘC dismiss trước khi search.
             #     dismiss_chrome_setup() xử lý cả 2 flow:
@@ -1296,24 +1143,31 @@ class MainApp(QMainWindow):
             cfg.update(new_data)
             self.saveConfig()
             
-            # Áp dụng proxy vào thiết bị ngay lập tức (system proxy qua ADB)
+            # Áp dụng proxy vào thiết bị ngay lập tức qua Tun2TAP
             proxy_val = new_data.get("proxy", "")
             proxy_type = new_data.get("proxy_type", "http")
             if proxy_val:
-                self.updateDeviceStatus(serial, f"Setting Proxy [{proxy_type.upper()}]: {proxy_val}")
+                self.updateDeviceStatus(serial, f"Tun2TAP setup [{proxy_type.upper()}]: {proxy_val}")
                 def do_set_proxy(s=serial, p=proxy_val, pt=proxy_type):
+                    import uiautomator2 as u2
+                    from app.automation import tun2tap_helper
                     try:
-                        RealPhone.change_proxy(s, p, pt)
-                        self.proxy_cell_update.emit(s, f"[SYS-{pt.upper()}] {p}")
-                        self.updateDeviceStatus(s, f"Proxy OK [{pt.upper()}]")
+                        d = u2.connect(s)
+                        ok = tun2tap_helper.setup_and_connect(d, p, pt, emulator_name=s)
+                        if ok:
+                            self.proxy_cell_update.emit(s, f"[TUN-{pt.upper()}] {p}")
+                            self.updateDeviceStatus(s, f"Tun2TAP OK [{pt.upper()}]")
+                        else:
+                            self.updateDeviceStatus(s, "Tun2TAP fail - check log")
                     except Exception as e:
-                        print(f"[{s}] change_proxy err: {e}")
-                        self.updateDeviceStatus(s, "Proxy lỗi - check log")
+                        print(f"[{s}] Tun2TAP err: {e}")
+                        self.updateDeviceStatus(s, "Tun2TAP lỗi - check log")
                 t = threading.Thread(target=do_set_proxy, daemon=True)
                 t.start()
             else:
-                # Nếu để trống proxy thì xóa
-                RealPhone.remove_proxy(serial)
+                # Nếu để trống proxy thì tắt Tun2TAP
+                from app.automation import tun2tap_helper
+                tun2tap_helper.force_stop(serial)
                 self.proxy_cell_update.emit(serial, "None")
             
             self.refreshDevices()
@@ -1343,19 +1197,26 @@ class MainApp(QMainWindow):
                 self.device_config[serial]["proxy"] = proxy_val
                 self.device_config[serial]["proxy_type"] = proxy_type
 
-                # Áp dụng proxy: system proxy qua ADB + sync GPS theo global mode (Setting tab)
+                # Áp dụng proxy qua Tun2TAP + sync GPS theo global mode (Setting tab)
                 gps_mode = self._currentGpsMode()
                 def do_set_proxy(s=serial, p=proxy_val, pt=proxy_type, m=gps_mode):
+                    import uiautomator2 as u2
+                    from app.automation import tun2tap_helper
                     from app.automation.gps_helper import setup_fake_gps_smart
 
-                    # 1. Set proxy (system)
+                    # 1. Set proxy qua Tun2TAP
                     try:
-                        RealPhone.change_proxy(s, p, pt)
-                        self.proxy_cell_update.emit(s, f"[SYS-{pt.upper()}] {p}")
-                        self.updateDeviceStatus(s, f"Proxy OK")
+                        d = u2.connect(s)
+                        ok = tun2tap_helper.setup_and_connect(d, p, pt, emulator_name=s)
+                        if ok:
+                            self.proxy_cell_update.emit(s, f"[TUN-{pt.upper()}] {p}")
+                            self.updateDeviceStatus(s, "Tun2TAP OK")
+                        else:
+                            self.updateDeviceStatus(s, "Tun2TAP lỗi")
+                            return
                     except Exception as e:
-                        print(f"[{s}] change_proxy err: {e}")
-                        self.updateDeviceStatus(s, "Proxy lỗi")
+                        print(f"[{s}] Tun2TAP err: {e}")
+                        self.updateDeviceStatus(s, "Tun2TAP lỗi")
                         return
 
                     # 2. Sync fake GPS theo gps_mode (ip / random_file)
@@ -1406,28 +1267,6 @@ class MainApp(QMainWindow):
         self.saveConfig()
         QMessageBox.information(self, "Thành công", "Đã áp dụng dữ liệu Data.")
 
-    def applyGmailToDevices(self):
-        lines = self.gmailInputArea.toPlainText().strip().split("\n")
-        if not lines or lines == [""]:
-            QMessageBox.warning(self, "Lỗi", "Danh sách Gmail trống.")
-            return
-        if not self.selected_devices:
-            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào ở Tab Thiết bị.")
-            return
-        for i, dev in enumerate(self.selected_devices):
-            row = next((r for r in range(self.tableWidget.rowCount())
-                        if self.tableWidget.item(r, 1) and
-                        self.tableWidget.item(r, 1).text() == dev["serial"]), None)
-            if row is not None:
-                pair = lines[i % len(lines)].strip()
-                item = QTableWidgetItem(pair)
-                item.setTextAlignment(Qt.AlignCenter)
-                self.tableWidget.setItem(row, 5, item) # Gmail is Col 5
-
-        # Tự động save sau khi áp dụng để update config.json
-        self.saveConfig()
-        QMessageBox.information(self, "Thành công", "Đã phân bổ Gmail cho các thiết bị.")
-
     # ─────────────────────────────────────────────────────────────────
     #  AUTOMATION
     # ─────────────────────────────────────────────────────────────────
@@ -1472,19 +1311,13 @@ class MainApp(QMainWindow):
                 tm_loc = tm_isp = 0
 
             data_list = []
-            if mode == "search":
-                item_data = self.tableWidget.item(row, 4) # Col 4
-                table_data = item_data.text().strip() if item_data else ""
-                if table_data:
-                    data_list = [table_data]
-                else:
-                    global_data = self.dataInputArea.toPlainText().strip().split("\n")
-                    data_list = [x.strip() for x in global_data if x.strip()]
-            elif mode == "login_gmail":
-                item_gmail = self.tableWidget.item(row, 5) # Col 5
-                table_gmail = item_gmail.text().strip() if item_gmail else ""
-                if table_gmail:
-                    data_list = [table_gmail]
+            item_data = self.tableWidget.item(row, 4) # Col 4
+            table_data = item_data.text().strip() if item_data else ""
+            if table_data:
+                data_list = [table_data]
+            else:
+                global_data = self.dataInputArea.toPlainText().strip().split("\n")
+                data_list = [x.strip() for x in global_data if x.strip()]
 
             if not data_list:
                 self.updateDeviceStatus(serial, "Thiếu dữ liệu")
@@ -1590,8 +1423,8 @@ class ButtonPanel(QWidget):
         grid.addWidget(self.installApkBtn, 0, 3)
 
         # ── Row 1 ─────────────────────────────────────────────────
-        self.setProxyBtn = QPushButton("Set Proxy (Postern)")
-        self.setProxyBtn.setStyleSheet(
+        self.checkIPBtn = QPushButton("Check IP")
+        self.checkIPBtn.setStyleSheet(
             "background-color: #fab387; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
         )
         self.removeProxyBtn = QPushButton("Xóa Proxy HTTP")
@@ -1600,36 +1433,24 @@ class ButtonPanel(QWidget):
         self.rebootBtn = QPushButton("Reboot")
         self.rebootBtn.setObjectName("warnBtn")
 
-        grid.addWidget(self.setProxyBtn, 1, 0)
+        grid.addWidget(self.checkIPBtn, 1, 0)
         grid.addWidget(self.removeProxyBtn, 1, 1)
         grid.addWidget(self.reset3gBtn, 1, 2)
         grid.addWidget(self.rebootBtn, 1, 3)
 
-        # ── Row 2 ─ Khoá / Mở xoay màn hình (native, không overlay) ─
-        self.lockRotationBtn = QPushButton("🔒 Khoá xoay (Portrait)")
-        self.lockRotationBtn.setStyleSheet(
-            "background-color: #b4befe; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
-        )
-        self.unlockRotationBtn = QPushButton("🔓 Mở xoay (Auto)")
-        self.unlockRotationBtn.setStyleSheet(
-            "background-color: #cba6f7; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
-        )
-        grid.addWidget(self.lockRotationBtn, 2, 0, 1, 2)
-        grid.addWidget(self.unlockRotationBtn, 2, 2, 1, 2)
-
-        # ── Row 3 ─ Setup Chrome geolocation (chạy 1 lần / sau khi clear) ─
+        # ── Row 2 ─ Setup Chrome geolocation (chạy 1 lần / sau khi clear) ─
         self.setupChromeLocBtn = QPushButton("🌍 Setup Chrome Location (chạy 1 lần)")
         self.setupChromeLocBtn.setStyleSheet(
             "background-color: #f9e2af; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
         )
-        grid.addWidget(self.setupChromeLocBtn, 3, 0, 1, 4)
+        grid.addWidget(self.setupChromeLocBtn, 2, 0, 1, 4)
 
-        # ── Row 4 ─────────────────────────────────────────────────
+        # ── Row 3 ─────────────────────────────────────────────────
         self.resetNormalBtn = QPushButton("⟲ Reset device")
         self.resetNormalBtn.setStyleSheet(
             "background-color: #94e2d5; color: #11111b; font-weight: bold; font-size: 13px; border-radius: 4px; padding: 8px;"
         )
-        grid.addWidget(self.resetNormalBtn, 4, 0, 1, 4)
+        grid.addWidget(self.resetNormalBtn, 3, 0, 1, 4)
 
         for col in range(4):
             grid.setColumnStretch(col, 1)
@@ -1645,18 +1466,12 @@ class ButtonPanel(QWidget):
         self.startBtn.setMinimumWidth(160)
         self.startBtn.setStyleSheet("background-color: #a6e3a1; color: #11111b; font-weight: bold; font-size: 14px; border-radius: 4px;")
 
-        self.startGmailBtn = QPushButton("Bắt đầu Login Gmail")
-        self.startGmailBtn.setMinimumHeight(40)
-        self.startGmailBtn.setMinimumWidth(160)
-        self.startGmailBtn.setStyleSheet("background-color: #89b4fa; color: #11111b; font-weight: bold; font-size: 14px; border-radius: 4px;")
-        
         self.stopBtn = QPushButton("Dừng Tất cả")
         self.stopBtn.setMinimumHeight(40)
         self.stopBtn.setMinimumWidth(150)
         self.stopBtn.setStyleSheet("background-color: #f38ba8; color: #11111b; font-weight: bold; font-size: 14px; border-radius: 4px;")
 
         exec_layout.addWidget(self.startBtn)
-        exec_layout.addWidget(self.startGmailBtn)
         exec_layout.addWidget(self.stopBtn)
         
         main_layout.addLayout(exec_layout)
@@ -1668,17 +1483,14 @@ class ButtonPanel(QWidget):
         self.killAppsBtn.clicked.connect(self.main_app.killAppsSelected)
         self.clearChromeBtn.clicked.connect(self.main_app.clearChromeSelected)
 
-        self.setProxyBtn.clicked.connect(self.main_app.setProxySelected)
+        self.checkIPBtn.clicked.connect(self.main_app.checkIPSelected)
         self.removeProxyBtn.clicked.connect(self.main_app.removeProxySelected)
         self.reset3gBtn.clicked.connect(self.main_app.reset3GSelected)
         self.rebootBtn.clicked.connect(self.main_app.rebootSelected)
         self.resetNormalBtn.clicked.connect(self.main_app.resetToNormalSelected)
-        self.lockRotationBtn.clicked.connect(self.main_app.lockRotationSelected)
-        self.unlockRotationBtn.clicked.connect(self.main_app.unlockRotationSelected)
         self.setupChromeLocBtn.clicked.connect(self.main_app.setupChromeLocationSelected)
         
         self.startBtn.clicked.connect(lambda: self.main_app.startAutomation(mode="search"))
-        self.startGmailBtn.clicked.connect(lambda: self.main_app.startAutomation(mode="login_gmail"))
         self.stopBtn.clicked.connect(self.main_app.stopAutomation)
 
 

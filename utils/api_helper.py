@@ -140,7 +140,7 @@ class TMProxy:
     def _append_auth(proxy_str, proxy_data):
         """
         Nếu TMProxy response có user/pass thì append vào proxy_str
-        thành dạng host:port:user:pass để handle_proxy_auth tự điền.
+        thành dạng host:port:user:pass.
         Nếu proxy_str đã có sẵn user:pass (4 phần) thì giữ nguyên.
         """
         if not proxy_str:

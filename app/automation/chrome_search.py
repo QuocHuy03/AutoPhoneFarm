@@ -6,12 +6,40 @@ from app.automation.anti_detect import (
 )
 
 # ─────────────────────────────────────────────────────────────────
-#  CONSTANTS  –  Chrome resource IDs (tiếng Anh)
+#  CONSTANTS
 # ─────────────────────────────────────────────────────────────────
-RID_DISMISS  = "com.android.chrome:id/signin_fre_dismiss_button"   # "Use without an account"
-RID_ACK      = "com.android.chrome:id/ack_button"                  # "Got it"
-RID_SEARCHBOX = "com.android.chrome:id/search_box_text"            # Search box ban đầu
-RID_URLBAR   = "com.android.chrome:id/url_bar"                     # URL bar khi đã vào trang
+# Chrome IDs — vẫn dùng cho verify_ip_in_chrome (cần browser thật để mở URL)
+RID_DISMISS  = "com.android.chrome:id/signin_fre_dismiss_button"
+RID_ACK      = "com.android.chrome:id/ack_button"
+RID_SEARCHBOX = "com.android.chrome:id/search_box_text"
+RID_URLBAR   = "com.android.chrome:id/url_bar"
+
+# Google app — dùng cho search ads
+GOOGLE_APP_PKG       = "com.google.android.googlequicksearchbox"
+RID_G_SEARCH_BOX     = "com.google.android.googlequicksearchbox:id/googleapp_search_box"
+RID_G_SEARCH_INPUT   = "com.google.android.googlequicksearchbox:id/search_src_text"
+RID_G_SEARCH_PLATE   = "com.google.android.googlequicksearchbox:id/search_plate"
+
+
+def dismiss_google_app_setup(d):
+    """Bỏ qua các popup khi mở Google app: account chooser, notification, location."""
+    from app.automation.anti_detect import random_sleep
+
+    SKIP_TEXTS = [
+        "Skip", "Bỏ qua", "No thanks", "Không, cảm ơn",
+        "Not now", "Để sau",
+        "Don't allow", "Không cho phép", "Từ chối", "Deny",
+        "Cho phép lần này", "Allow this time", "Allow",
+    ]
+    for txt in SKIP_TEXTS:
+        try:
+            el = d(text=txt)
+            if el.wait(timeout=0.6):
+                el.click()
+                print(f"[Google App Setup] Clicked '{txt}'")
+                random_sleep(0.5, 1.0)
+        except Exception:
+            pass
 
 
 def _wait(d, selector, timeout=8, by="resource-id"):
@@ -248,7 +276,7 @@ def _find_domain_in_ads(d, target_domain):
 
 def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=60,
                       keyword="diệt mối", xpath_timeout=20, clear_chrome=True,
-                      proxy_string=None, stop_check=None):
+                      stop_check=None):
     """
     Automation click ads trên Chrome thật:
     1. Wake + swipe unlock
@@ -258,7 +286,7 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
     5. Cuộn tìm target_domain trong vùng ads → click
     6. Ở lại trang stay_time giây → thoát
     """
-    app_pkg = "com.android.chrome"
+    app_pkg = GOOGLE_APP_PKG
     d.wait_timeout = xpath_timeout
 
     target_success  = 1
@@ -284,14 +312,14 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
                 progress = f"[{current_success+1}/{target_success}]"
 
                 # 1. Wake + unlock
-                from app.automation.chrome_utils import wake_and_unlock
+                from app.automation.chrome_utils import wake_and_unlock, dismiss_location_popup
                 wake_and_unlock(d, emulator_name=emulator_name, status_signal=status_signal)
 
-                # 2. Clear + mở Chrome
+                # 2. Clear + mở Google app
                 if clear_chrome:
-                    status_signal.emit(emulator_name, f"{progress} Opening Chrome (Clean)...")
+                    status_signal.emit(emulator_name, f"{progress} Opening Google (Clean)...")
                 else:
-                    status_signal.emit(emulator_name, f"{progress} Opening Chrome (Preserved)...")
+                    status_signal.emit(emulator_name, f"{progress} Opening Google (Preserved)...")
                 try:
                     d.app_stop(app_pkg)
                     if clear_chrome:
@@ -301,36 +329,62 @@ def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=
                 d.app_start(app_pkg)
                 random_sleep(3, 5)
 
-                # 3. Bỏ qua màn hình đăng nhập, "Got it", notification prompt
-                from app.automation.chrome_utils import dismiss_chrome_setup, handle_proxy_auth
+                # 3. Bỏ qua popup chào / account / notification của Google app
                 status_signal.emit(emulator_name, f"{progress} Skip setup...")
-                dismiss_chrome_setup(d)
-                random_sleep(0.8, 1.5)
+                dismiss_google_app_setup(d)
+                random_sleep(0.6, 1.2)
 
-                if proxy_string:
-                    handle_proxy_auth(d, proxy_string, emulator_name, status_signal)
-
-                # ── BIẾN THỂ MỚI: Mở thẳng link tìm kiếm, KHÔNG CẦN TỰ GÕ SEARCH ──
+                # ── NHẬP KEYWORD VÀO Ô SEARCH CỦA GOOGLE APP ──
                 status_signal.emit(emulator_name, f"{progress} Loading Search...")
-                import urllib.parse
-                if keyword.startswith("http"):
-                    search_url = keyword
+
+                # Click vào search box ở màn hình chính
+                search_box = _wait(d, RID_G_SEARCH_BOX, timeout=8)
+                if not search_box:
+                    try:
+                        cand = d(descriptionContains="Search")
+                        if cand.exists:
+                            search_box = cand
+                    except Exception:
+                        pass
+                if not search_box:
+                    try:
+                        cand = d(textContains="Search")
+                        if cand.exists:
+                            search_box = cand
+                    except Exception:
+                        pass
+
+                if search_box:
+                    try:
+                        search_box.click()
+                    except Exception as e:
+                        print(f"[{emulator_name}] click search box err: {e}")
+                    random_sleep(0.6, 1.2)
                 else:
-                    encoded_kw = urllib.parse.quote(keyword)
-                    search_url = f"https://www.google.com/search?q={encoded_kw}"
-                
-                try:
-                    d.shell(f"am start -a android.intent.action.VIEW -d \"{search_url}\" {app_pkg}")
-                except Exception as e:
-                    print(f"[{emulator_name}] Intent open failed: {e}")
-                
+                    print(f"[{emulator_name}] Google search box not found, fallback tap top")
+                    try:
+                        w, h = d.window_size()
+                        d.click(w // 2, int(h * 0.12))
+                        random_sleep(0.5, 1.0)
+                    except Exception:
+                        pass
+
+                # Nhập keyword vào ô input đã hiện sau khi tap
+                input_el = _wait(d, RID_G_SEARCH_INPUT, timeout=4)
+                if input_el:
+                    try:
+                        input_el.click()
+                    except Exception:
+                        pass
+                    random_sleep(0.2, 0.5)
+
+                # Nếu user pass URL thì search như keyword (Google app không mở URL trực tiếp)
+                d.send_keys(keyword, clear=True)
+                random_sleep(0.4, 0.8)
+                d.press("enter")
                 random_sleep(5, 8)  # Chờ kết quả tải
 
-                if proxy_string:
-                    handle_proxy_auth(d, proxy_string, emulator_name, status_signal)
-
-                # 5b. Dismiss popup hỏi vị trí nếu có ("Để sau" / "Not now")
-                from app.automation.chrome_utils import dismiss_location_popup
+                # 5b. Dismiss popup vị trí (kết quả Google render trong webview, popup vẫn cùng dạng)
                 dismiss_location_popup(d, emulator_name)
 
                 # 6. Xác nhận có quảng cáo không (Chờ tối đa 10s cho web tải)

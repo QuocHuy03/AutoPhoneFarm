@@ -3,9 +3,9 @@ import uiautomator2 as u2
 from PyQt5.QtCore import pyqtSignal, QObject
 from utils.cb_helper import RealPhone
 from app.automation.chrome_search import run_chrome_search
+from app.automation import tun2tap_helper
 from utils.api_helper import TMProxy
 from app.automation.anti_detect import randomize_data_order, inter_task_delay, random_sleep
-from app.automation.login_gmail import run_login_gmail
 
 
 class Worker(QObject):
@@ -75,11 +75,6 @@ class Worker(QObject):
                 # ── IP Rotation (Chạy 1 lần cho mỗi vòng lặp - 1 IP cho toàn bộ keyword) ────────────────────────────────
                 progress_rep = f"[Vòng {rep+1}]"
                 new_proxy = None
-                
-                # proxy_method = 'postern' | 'system' | None
-                # Nếu dùng Postern thì auth được handle ở tầng network, Chrome
-                # không hiện popup → KHÔNG cần handle_proxy_auth nữa.
-                proxy_method = None
 
                 if self.use_tmproxy and self.tmproxy_key:
                     d.app_stop("com.android.chrome")
@@ -90,12 +85,16 @@ class Worker(QObject):
                         self.tm_location, self.tm_isp
                     )
                     if new_proxy:
-                        self._emit(f"{progress_rep} Setting proxy: {new_proxy}")
-                        try:
-                            RealPhone.change_proxy(self.serial, new_proxy, "http")
-                            self._emit(f"{progress_rep} Proxy ON (sys)")
-                        except Exception as e:
-                            print(f"[{self.serial}] change_proxy err: {e}")
+                        # Đổi proxy → cần disconnect Tun2TAP rồi connect lại
+                        ok = tun2tap_helper.setup_and_connect(
+                            d, new_proxy, "http",
+                            emulator_name=self.serial,
+                            status_signal=self.status_update,
+                        )
+                        if ok:
+                            self._emit(f"{progress_rep} Tun2TAP ON")
+                        else:
+                            self._emit(f"{progress_rep} Tun2TAP fail")
                         # Cập nhật cột Proxy/IP trên giao diện
                         self.proxy_update.emit(self.serial, new_proxy)
                         random_sleep(2, 4)
@@ -111,42 +110,34 @@ class Worker(QObject):
                     self._emit(f"{progress_rep} 3G Reconnected")
 
                 else:
-                    # Static proxy (set once)
+                    # Static proxy (set once cho vòng đầu)
                     if rep == 0:
                         if self.proxy:
-                            self._emit(f"Setting Proxy [{self.proxy_type.upper()}]: {self.proxy}")
-                            try:
-                                RealPhone.change_proxy(self.serial, self.proxy, self.proxy_type)
-                                self._emit(f"Proxy ON (sys) [{self.proxy_type.upper()}]")
-                            except Exception as e:
-                                print(f"[{self.serial}] change_proxy err: {e}")
+                            ok = tun2tap_helper.setup_and_connect(
+                                d, self.proxy, self.proxy_type,
+                                emulator_name=self.serial,
+                                status_signal=self.status_update,
+                            )
+                            if ok:
+                                self._emit(f"Tun2TAP ON [{self.proxy_type.upper()}]")
+                            else:
+                                self._emit(f"Tun2TAP fail [{self.proxy_type.upper()}]")
                             # Cập nhật cột Proxy/IP trên giao diện
                             self.proxy_update.emit(self.serial, self.proxy)
                         else:
-                            RealPhone.remove_proxy(self.serial)
+                            tun2tap_helper.force_stop(self.serial)
                         time.sleep(2)
 
                 # ── Mở ip.me trên Chrome để hiển thị IP trước khi chạy task ──
                 self._emit(f"{progress_rep} Checking IP (ip.me)...")
-                # Wake + unlock, mở Chrome và bỏ qua Setup trước khi check ip.me
-                # Wake + unlock, mở Chrome và bỏ qua Setup trước khi check ip.me
-                from app.automation.chrome_utils import dismiss_chrome_setup, wake_and_unlock, handle_proxy_auth
+                from app.automation.chrome_utils import dismiss_chrome_setup, wake_and_unlock
                 wake_and_unlock(d, emulator_name=self.serial, status_signal=self.status_update)
                 d.app_start("com.android.chrome")
                 time.sleep(2)
                 dismiss_chrome_setup(d)
-                
+
                 d.shell('am start -a android.intent.action.VIEW -d "https://ip.me" com.android.chrome')
                 random_sleep(3, 5)
-
-                # Xử lý proxy auth nếu có (CHỈ khi dùng system settings, không phải Postern)
-                current_proxy = new_proxy if (self.use_tmproxy and self.tmproxy_key) else self.proxy
-                if current_proxy and proxy_method != "postern":
-                    handle_proxy_auth(d, current_proxy, self.serial, self.status_update)
-                # Khi đã dùng Postern, set current_proxy = None để các module bên dưới
-                # (chrome_search, login_gmail) không gọi handle_proxy_auth nữa
-                if proxy_method == "postern":
-                    current_proxy = None
 
                 random_sleep(2, 3)
 
@@ -167,23 +158,13 @@ class Worker(QObject):
 
                     # ── Run automation ─────────────────────────────
                     try:
-                        if self.mode == "login_gmail":
-                            run_login_gmail(
-                                d, data_item, self.serial,
-                                self.status_update, self.xpath_timeout,
-                                clear_chrome=self.clear_chrome,
-                                proxy_string=current_proxy,
-                                stop_check=lambda: not self._is_running
-                            )
-                        else:
-                            run_chrome_search(
-                                d, target_domain, self.serial,
-                                self.status_update, self.stay_time,
-                                keyword, self.xpath_timeout,
-                                clear_chrome=self.clear_chrome,
-                                proxy_string=current_proxy,
-                                stop_check=lambda: not self._is_running
-                            )
+                        run_chrome_search(
+                            d, target_domain, self.serial,
+                            self.status_update, self.stay_time,
+                            keyword, self.xpath_timeout,
+                            clear_chrome=self.clear_chrome,
+                            stop_check=lambda: not self._is_running
+                        )
                     except Exception as task_error:
                         self._emit(f"Task Err: {str(task_error)[:20]}")
 
@@ -193,14 +174,14 @@ class Worker(QObject):
             print(f"[{self.serial}] Error: {e}")
             self._emit(f"Error: {str(e)[:20]}")
         finally:
-            # ── Cleanup: Gỡ proxy + khôi phục bàn phím về ban đầu ──
+            # ── Cleanup: Tắt Tun2TAP + khôi phục bàn phím về ban đầu ──
             try:
                 self._emit("Cleaning up...")
-                RealPhone.remove_proxy(self.serial)
+                tun2tap_helper.force_stop(self.serial)
                 self.proxy_update.emit(self.serial, "None")
-                print(f"[{self.serial}] Proxy removed (cleanup)")
+                print(f"[{self.serial}] Tun2TAP stopped (cleanup)")
             except Exception as cleanup_err:
-                print(f"[{self.serial}] Proxy cleanup error: {cleanup_err}")
+                print(f"[{self.serial}] Tun2TAP cleanup error: {cleanup_err}")
             try:
                 RealPhone.restore_keyboard(self.serial)
                 print(f"[{self.serial}] Keyboard restored (cleanup)")
