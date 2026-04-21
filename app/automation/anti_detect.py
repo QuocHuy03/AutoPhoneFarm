@@ -114,10 +114,6 @@ def human_scroll(d, direction="down"):
     try:
         w, h = d.window_size()
 
-        # 15% xác suất đảo hướng (người thật hay cuộn quá rồi quay lại)
-        if random.random() < 0.15:
-            direction = "up" if direction == "down" else "down"
-
         # Khoảng cách cuộn ngẫu nhiên: 20%–55% màn hình
         scroll_pct = random.uniform(0.20, 0.55)
         duration = random.uniform(0.20, 0.60)
@@ -150,17 +146,13 @@ def simulate_reading(d, duration, stop_check=None, serial=""):
     """
     print(f"[{serial}][ANTI] Simulating reading for ~{duration}s")
     start = time.time()
+    random_sleep(0.8, 1.5)
 
-    # Đợi trang tải xong (2-4s)
-    random_sleep(2.0, 4.0)
-
-    # Trọng số action: scroll nhiều, click thường xuyên (~65% theo xác suất tích lũy)
+    # Chỉ scroll down + idle, không click, không scroll up
     actions = [
-        "scroll_down", "scroll_down", "scroll_down", "scroll_down",  # 4/10
-        "scroll_up",                                                   # 1/10
-        "click_random",  "click_random", "click_random",              # 3/10
-        "idle",                                                        # 1/10
-        "scroll_and_click",                                            # 1/10
+        "scroll_down", "scroll_down", "scroll_down", "scroll_down",
+        "scroll_down",
+        "idle", "idle",
     ]
 
     while time.time() - start < duration:
@@ -169,42 +161,11 @@ def simulate_reading(d, duration, stop_check=None, serial=""):
 
         action = random.choice(actions)
         try:
-            w, h = d.window_size()
-
             if action == "scroll_down":
                 human_scroll(d, "down")
                 random_sleep(1.0, 3.0)
 
-            elif action == "scroll_up":
-                human_scroll(d, "up")
-                random_sleep(0.8, 2.5)
-
-            elif action == "click_random":
-                # Click ngẫu nhiên vào vùng nội dung trang (không click back/toolbar)
-                click_x = random.randint(int(w * 0.10), int(w * 0.90))
-                click_y = random.randint(int(h * 0.20), int(h * 0.75))
-                print(f"[{serial}][ANTI] Random click on page at ({click_x}, {click_y})")
-                d.click(click_x, click_y)
-                random_sleep(1.5, 4.0)
-                # 30% back về trang quảng cáo sau khi click link
-                if random.random() < 0.30:
-                    d.press("back")
-                    random_sleep(1.0, 2.5)
-
-            elif action == "scroll_and_click":
-                # Scroll rồi click ngay sau — giống người đọc thấy link thú vị
-                human_scroll(d, "down")
-                random_sleep(0.5, 1.5)
-                click_x = random.randint(int(w * 0.15), int(w * 0.85))
-                click_y = random.randint(int(h * 0.30), int(h * 0.70))
-                print(f"[{serial}][ANTI] Scroll-then-click at ({click_x}, {click_y})")
-                d.click(click_x, click_y)
-                random_sleep(2.0, 5.0)
-                d.press("back")
-                random_sleep(1.0, 2.0)
-
             elif action == "idle":
-                # Dừng đọc ngắn
                 random_sleep(1.5, 4.0)
 
         except Exception:

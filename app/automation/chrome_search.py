@@ -1,509 +1,402 @@
+import re
 import time
 import random
-from app.automation.anti_detect import (
-    human_type, random_sleep, jitter_click,
-    human_scroll, simulate_reading
-)
+from app.automation.anti_detect import random_sleep, human_scroll, simulate_reading
 
-# ─────────────────────────────────────────────────────────────────
-#  CONSTANTS
-# ─────────────────────────────────────────────────────────────────
-# Chrome IDs — vẫn dùng cho verify_ip_in_chrome (cần browser thật để mở URL)
-RID_DISMISS  = "com.android.chrome:id/signin_fre_dismiss_button"
-RID_ACK      = "com.android.chrome:id/ack_button"
-RID_SEARCHBOX = "com.android.chrome:id/search_box_text"
-RID_URLBAR   = "com.android.chrome:id/url_bar"
+GOOGLE_APP_PKG = "com.google.android.googlequicksearchbox"
 
-# Google app — dùng cho search ads
-GOOGLE_APP_PKG       = "com.google.android.googlequicksearchbox"
-RID_G_SEARCH_BOX     = "com.google.android.googlequicksearchbox:id/googleapp_search_box"
-RID_G_SEARCH_INPUT   = "com.google.android.googlequicksearchbox:id/search_src_text"
-RID_G_SEARCH_PLATE   = "com.google.android.googlequicksearchbox:id/search_plate"
+RID_HOME_SEARCH    = "com.google.android.googlequicksearchbox:id/googleapp_search_box"
+RID_RESULT_SEARCH  = "com.google.android.googlequicksearchbox:id/googleapp_srp_search_box"
+RID_RESULT_TEXT    = "com.google.android.googlequicksearchbox:id/googleapp_srp_search_box_text"
+RID_WEBVIEW        = "com.google.android.googlequicksearchbox:id/webx_web_view"
+RID_G_SEARCH_INPUT = "com.google.android.googlequicksearchbox:id/search_src_text"
+
+SEARCH_BOX_RIDS = [
+    RID_HOME_SEARCH,
+    "com.google.android.googlequicksearchbox:id/search_box",
+    RID_G_SEARCH_INPUT,
+    "com.google.android.googlequicksearchbox:id/search_widget_text",
+]
+SEARCH_BOX_HINTS = ["Tim kiem", "Search", "Tim"]
+
+ADS_LABELS = ["Duoc tai tro", "Quang cao", "Sponsored", "tai tro", "Ad",
+              "Được tài trợ", "Quảng cáo"]
+HIDE_ADS_LABELS = [
+    "Ẩn kết quả được tài trợ", "Hide this ad",
+    "Why this ad?", "Tại sao là quảng cáo này?",
+]
 
 
 def dismiss_google_app_setup(d):
-    """Bỏ qua các popup khi mở Google app: account chooser, notification, location."""
-    from app.automation.anti_detect import random_sleep
-
     SKIP_TEXTS = [
-        "Skip", "Bỏ qua", "No thanks", "Không, cảm ơn",
-        "Not now", "Để sau",
-        "Don't allow", "Không cho phép", "Từ chối", "Deny",
-        "Cho phép lần này", "Allow this time", "Allow",
+        "Skip", "Bo qua", "No thanks", "Khong, cam on",
+        "Not now", "De sau",
+        "Don't allow", "Khong cho phep", "Tu choi", "Deny",
+        "Cho phep lan nay", "Allow this time", "Allow",
+        "Bỏ qua", "Không, cảm ơn", "Để sau",
+        "Không cho phép", "Từ chối",
+        "Cho phép lần này",
     ]
+    try:
+        hierarchy = d.dump_hierarchy()
+    except Exception:
+        return
     for txt in SKIP_TEXTS:
+        if f'text="{txt}"' not in hierarchy:
+            continue
         try:
             el = d(text=txt)
-            if el.wait(timeout=0.6):
+            if el.exists:
                 el.click()
-                print(f"[Google App Setup] Clicked '{txt}'")
-                random_sleep(0.5, 1.0)
+                random_sleep(0.2, 0.4)
         except Exception:
             pass
 
 
-def _wait(d, selector, timeout=8, by="resource-id"):
-    """Chờ element xuất hiện, trả về element object hoặc None."""
+def _wait(d, selector, timeout=5):
     try:
-        el = d(resourceId=selector) if by == "resource-id" else d.xpath(selector)
+        el = d(resourceId=selector)
         if el.wait(timeout=timeout):
             return el
-    except Exception as e:
-        print(f"wait error for {selector}: {e}")
+    except Exception:
+        pass
     return None
-
-
-# ─────────────────────────────────────────────────────────────────
-#  VERIFY IP  –  mở Chrome → ip.me → xác nhận IP đã đổi đúng
-# ─────────────────────────────────────────────────────────────────
-def verify_ip_in_chrome(d, status_signal, emulator_name, expected_proxy_ip=None):
-    """
-    Mở Chrome → truy cập ip.me → đọc IP đang hiển thị.
-    Sau đó nhấn Back về, Chrome sẵn sàng cho automation kế tiếp.
-
-    :param expected_proxy_ip: IP mong muốn (chuỗi), dùng để log so sánh.
-    :return: IP string nếu đọc được, None nếu không.
-    """
-    from app.automation.anti_detect import random_sleep
-    app_pkg = "com.android.chrome"
-
-    try:
-        status_signal.emit(emulator_name, "Verify IP...")
-        print(f"[{emulator_name}] Verifying IP via ip.me...")
-
-        # Mở Chrome + điều hướng thẳng đến ip.me
-        d.app_stop(app_pkg)
-        random_sleep(0.5, 1.0)
-        d.app_start(app_pkg, use_monkey=False)
-        random_sleep(2.5, 4.0)
-
-        # Bỏ qua màn hình đăng nhập / xem thêm / ack nếu có
-        try:
-            from app.automation.chrome_utils import dismiss_chrome_setup
-            dismiss_chrome_setup(d)
-        except Exception:
-            pass
-
-        # Tìm URL bar và nhập ip.me
-        url_bar = _wait(d, RID_URLBAR, timeout=6)
-        if not url_bar:
-            url_bar = _wait(d, RID_SEARCHBOX, timeout=4)
-        if not url_bar:
-            # Thử text/description fallback (đa ngôn ngữ)
-            try:
-                url_bar = d(descriptionContains="search or type")
-                url_bar = url_bar if url_bar.exists else None
-            except Exception:
-                url_bar = None
-        if not url_bar:
-            try:
-                w, h = d.window_size()
-                # Tap thanh địa chỉ ở gần cạnh trên cùng
-                d.click(w // 2, int(h * 0.08))
-                random_sleep(0.4, 0.7)
-                url_bar = _wait(d, RID_URLBAR, timeout=3) or _wait(d, RID_SEARCHBOX, timeout=3)
-            except Exception:
-                pass
-        if not url_bar:
-            # Fallback: mở trực tiếp ip.me bằng intent, bỏ qua nhập tay
-            try:
-                d.shell(f"am start -a android.intent.action.VIEW -d https://ip.me {app_pkg}")
-                random_sleep(3, 5)
-            except Exception as e:
-                print(f"[{emulator_name}] Intent open ip.me failed: {e}")
-            # Sau intent, thử lại tìm URL bar (để biết trang đã mở chưa); không cần nhập
-            url_bar = _wait(d, RID_URLBAR, timeout=3) or _wait(d, RID_SEARCHBOX, timeout=3)
-            if not url_bar:
-                print(f"[{emulator_name}] Verify IP: URL bar not found")
-                status_signal.emit(emulator_name, "Verify IP: URL bar missing")
-                return None
-
-        # Nếu đã mở bằng intent thì có thể trang đã load; chỉ nhập khi chưa nhập gì
-        try:
-            current_text = d(resourceId=RID_URLBAR).get_text() if url_bar else ""
-        except Exception:
-            current_text = ""
-
-        if "ip.me" not in (current_text or "").lower():
-            url_bar.click()
-            random_sleep(0.3, 0.6)
-            d.clear_text()
-            random_sleep(0.2, 0.4)
-            d.send_keys("https://ip.me", clear=True)
-            random_sleep(0.3, 0.5)
-            d.press("enter")
-
-        random_sleep(4, 7)  # Chờ trang ip.me load
-
-        # Đọc IP từ trang (ip.me hiển thị IP lớn ở giữa màn hình)
-        detected_ip = None
-
-        # Cách 1: tìm text khớp format địa chỉ IP
-        import re
-        ip_pattern = re.compile(r'\b(\d{1,3}(?:\.\d{1,3}){3})\b')
-
-        try:
-            page_source = d.dump_hierarchy()
-            matches = ip_pattern.findall(page_source)
-            if matches:
-                # IP đầu tiên thường là IP chính hiển thị
-                detected_ip = matches[0]
-        except Exception as e:
-            print(f"[{emulator_name}] Verify IP dump error: {e}")
-
-        if detected_ip:
-            match_str = ""
-            if expected_proxy_ip:
-                # So sánh phần host của proxy (bỏ port)
-                expected_host = expected_proxy_ip.split(":")[0]
-                if detected_ip == expected_host:
-                    match_str = " ✓ MATCH"
-                else:
-                    match_str = f" ✗ MISMATCH (expected {expected_host})"
-            print(f"[{emulator_name}] IP.ME → {detected_ip}{match_str}")
-            status_signal.emit(emulator_name, f"IP: {detected_ip}{match_str}")
-        else:
-            print(f"[{emulator_name}] Verify IP: không đọc được IP từ trang")
-            status_signal.emit(emulator_name, "Verify IP: N/A")
-
-        random_sleep(1.5, 3.0)
-        # Quay lại để sẵn sàng nhập keyword tiếp theo
-        try:
-            d.press("back")
-            random_sleep(0.4, 0.8)
-        except Exception:
-            pass
-        return detected_ip
-
-    except Exception as e:
-        print(f"[{emulator_name}] verify_ip_in_chrome error: {e}")
-        return None
-
-
-# ─────────────────────────────────────────────────────────────────
-#  TEXT VARIANTS – tiếng Việt & tiếng Anh
-# ─────────────────────────────────────────────────────────────────
-ADS_LABELS = [
-    "Quảng cáo",        # VI – label trong block tads
-    "Sponsored",        # EN – Google ads label
-    "tài trợ",          # VI – substring của "Được tài trợ" (tránh lỗi unicode)
-    "Ad",               # EN – short form
-]
-
-HIDE_ADS_LABELS = [
-    "Ẩn kết quả được tài trợ",   # VI
-    "Hide this ad",               # EN
-    "Why this ad?",               # EN
-    "Tại sao là quảng cáo này?",  # VI (from your hierarchy)
-]
-
-DISMISS_TEXTS = [
-    "Use without an account",          # EN
-    "Sử dụng mà không cần tài khoản", # VI
-]
-
-ACK_TEXTS = [
-    "Got it",    # EN
-    "Tôi hiểu", # VI
-    "Tiếp tục", # VI (mới)
-    "OK",
-]
 
 
 def _has_ads(d):
-    """
-    Kiểm tra trang có quảng cáo Google không.
-    Hỗ trợ cả tiếng Việt lẫn tiếng Anh.
-    """
-    # Cách 1: Resource ID "tads" (từ WebView dump)
+    # 1. Label ads text
+    for label in ADS_LABELS:
+        try:
+            if d(textContains=label).exists or d(descriptionContains=label).exists:
+                return True
+        except Exception:
+            pass
+    # 2. WebView loaded — dùng className vì resourceId thường rỗng trong Google app mới
     try:
-        if d(resourceId="tads").exists:
-            return True
-        if d(resourceIdMatches=".*tads.*").exists:
+        if d(className="android.webkit.WebView").exists:
             return True
     except Exception:
         pass
-
-    # Cách 2: Tìm text / description
-    for label in ADS_LABELS:
-        try:
-            if d(textContains=label).exists:
-                return True
-            if d(descriptionContains=label).exists:
-                return True
-        except Exception:
-            pass
-
-    # Cách 3: Nút ẩn quảng cáo
-    for label in HIDE_ADS_LABELS:
-        try:
-            if d.xpath(f'//*[contains(@text, "{label}")]').exists:
-                return True
-        except Exception:
-            pass
+    # 3. Result search bar xuất hiện = trang kết quả đã load
+    try:
+        if d(resourceId=RID_RESULT_SEARCH).exists:
+            return True
+    except Exception:
+        pass
     return False
 
 
-def _find_domain_in_ads(d, target_domain):
+def _get_domain_coords(d, target_domain):
     """
-    Tìm element chứa target_domain CHỈ trong vùng QUẢNG CÁO (tads/taw/bottomads)
+    Tìm domain trong dump_hierarchy bằng string search — không dùng regex trên toàn node
+    vì text có thể chứa '/' làm break pattern.
     """
     td = target_domain.lower()
-    
-    # Cách 1: Chắc chắn nhất - tìm trực tiếp bằng XPath trong container quảng cáo (id tads)
     try:
-        # Trong mobile webview, id="tads" chứa toàn bộ quảng cáo trên cùng
-        xpath_query = f'//*[@resource-id="tads" or @resource-id="taw" or @resource-id="bottomads"]//*[contains(translate(@text, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "{td}") or contains(translate(@content-desc, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "{td}")]'
-        els = d.xpath(xpath_query).all()
-        if els:
-            return els[0] # Trả về element quảng cáo đầu tiên tìm thấy
-    except Exception:
-        pass
-        
-    # Cách 2: Nếu XPath lỗi/không hỗ trợ, tìm kiếm thông thường nhưng PHẢI đảm bảo trên màn hình đang có block Ads
-    try:
-        if _has_ads(d):
-            el_desc = d(descriptionContains=target_domain)
-            if el_desc.exists:
-                return el_desc
-            el_text = d(textContains=target_domain)
-            if el_text.exists:
-                return el_text
-    except Exception:
-        pass
+        hierarchy = d.dump_hierarchy()
+        h_lower = hierarchy.lower()
+        search_from = 0
+        while True:
+            idx = h_lower.find(td, search_from)
+            if idx == -1:
+                break
+            # Tìm node chứa vị trí này: lùi về '<node '
+            node_start = hierarchy.rfind('<node ', 0, idx)
+            if node_start == -1:
+                search_from = idx + 1
+                continue
+            # Tìm end của node '/>'
+            node_end = hierarchy.find('/>', idx)
+            if node_end == -1:
+                search_from = idx + 1
+                continue
+            node_str = hierarchy[node_start: node_end + 2]
+            # Extract bounds
+            m = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node_str)
+            if m:
+                l, t, r, b = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+                w, h = r - l, b - t
+                if w > 0 and h > 0:
+                    cx, cy = l + w // 2, t + h // 2
+                    print(f"  [domain] '{target_domain}' at ({cx},{cy})")
+                    return cx, cy
+            search_from = idx + 1
+    except Exception as e:
+        print(f"  [domain] err: {e}")
+
+    print(f"  [domain] NOT found: {target_domain}")
     return None
 
 
-def run_chrome_search(d, target_domain, emulator_name, status_signal, stay_time=60,
-                      keyword="diệt mối", xpath_timeout=20, clear_chrome=True,
+def _click_domain(d, emulator_name, target_domain):
+    """Tìm tọa độ domain → click ngay, không re-find lần hai."""
+    _, h_screen = d.window_size()
+
+    pos = _get_domain_coords(d, target_domain)
+    if pos is None:
+        return False
+
+    cx, cy = pos
+    # Nếu gần mép dưới → scroll nhẹ vào view
+    if cy > h_screen * 0.85:
+        human_scroll(d, direction="down")
+        random_sleep(0.3, 0.5)
+        pos = _get_domain_coords(d, target_domain)
+        if pos is None:
+            return False
+        cx, cy = pos
+
+    fx = cx + random.randint(-6, 6)
+    fy = cy + random.randint(-4, 4)
+    print(f"[{emulator_name}] Click domain '{target_domain}' at ({fx},{fy})")
+    try:
+        d.click(fx, fy)
+        return True
+    except Exception as e:
+        print(f"[{emulator_name}] Click err: {e}")
+        return False
+
+
+def _do_search(d, emulator_name, keyword, clear_chrome):
+    """Stop Google → fire intent → dismiss popup → verify kết quả."""
+    from app.automation.google_utils import dismiss_system_permission
+
+    try:
+        d.app_stop(GOOGLE_APP_PKG)
+        if clear_chrome:
+            d.app_clear(GOOGLE_APP_PKG)
+    except Exception:
+        pass
+    time.sleep(0.4)
+
+    safe_kw = keyword.replace('"', '\\"')
+    d.shell(
+        f'am start -a android.intent.action.WEB_SEARCH '
+        f'--es query "{safe_kw}" '
+        f'-p {GOOGLE_APP_PKG}'
+    )
+
+    # Đợi ~4s cho popup system permission xuất hiện
+    time.sleep(4.0)
+
+    # Dismiss popup liên tục trong 3s
+    deadline = time.time() + 3
+    while time.time() < deadline:
+        dismiss_google_app_setup(d)
+        if dismiss_system_permission(d, emulator_name):
+            print(f"[{emulator_name}] Popup dismissed → doi ads render...")
+            # Đợi ads render sau khi popup biến mất
+            time.sleep(2.0)
+            break
+        time.sleep(0.3)
+
+    # Chờ trang kết quả xuất hiện (tối đa 5s)
+    for _ in range(10):
+        try:
+            if d(resourceId=RID_RESULT_SEARCH).exists or d(resourceId=RID_WEBVIEW).exists:
+                return
+        except Exception:
+            pass
+        time.sleep(0.5)
+
+    print(f"[{emulator_name}] intent that bai → fallback UI search")
+    search_box = None
+    for rid in SEARCH_BOX_RIDS:
+        try:
+            el = d(resourceId=rid)
+            if el.exists:
+                search_box = el
+                break
+        except Exception:
+            pass
+    if not search_box:
+        for hint in SEARCH_BOX_HINTS:
+            for el in [d(textContains=hint), d(descriptionContains=hint)]:
+                try:
+                    if el.exists:
+                        search_box = el
+                        break
+                except Exception:
+                    pass
+            if search_box:
+                break
+    if not search_box:
+        try:
+            el = d(className="android.widget.EditText")
+            if el.exists:
+                search_box = el
+        except Exception:
+            pass
+
+    if search_box:
+        try:
+            search_box.click()
+        except Exception:
+            pass
+    else:
+        w, h = d.window_size()
+        d.click(w // 2, int(h * 0.07))
+    time.sleep(0.5)
+
+    input_el = _wait(d, RID_G_SEARCH_INPUT, timeout=4)
+    if input_el:
+        try:
+            input_el.click()
+        except Exception:
+            pass
+        time.sleep(0.3)
+
+    try:
+        d.clear_text()
+    except Exception:
+        pass
+    d.send_keys(keyword, clear=False)
+    time.sleep(0.4)
+    d.press("enter")
+    time.sleep(3)
+
+
+def run_chrome_search(d, target_domains, emulator_name, status_signal, stay_time=60,
+                      keyword="diet moi", xpath_timeout=20, clear_chrome=True,
                       stop_check=None):
-    """
-    Automation click ads trên Chrome thật:
-    1. Wake + swipe unlock
-    2. Mở Chrome → bỏ qua login screen → bấm Got it
-    3. Nhập keyword → Enter
-    4. Kiểm tra có Quảng cáo không → nếu không thì restart
-    5. Cuộn tìm target_domain trong vùng ads → click
-    6. Ở lại trang stay_time giây → thoát
-    """
-    app_pkg = GOOGLE_APP_PKG
+    if isinstance(target_domains, str):
+        target_domains = [target_domains]
+    target_domains = [x for x in target_domains if x]
+    if not target_domains:
+        return
+
+    from app.automation.google_utils import (
+        wake_and_unlock, dismiss_location_popup,
+        close_all_recent_apps, dismiss_system_permission,
+    )
+
     d.wait_timeout = xpath_timeout
 
-    target_success  = 1
-    current_success = 0
-    needs_setup     = True
+    wake_and_unlock(d, emulator_name=emulator_name, status_signal=status_signal)
+    close_all_recent_apps(d, emulator_name=emulator_name)
 
-    # Giới hạn số lần thử lại tối đa (chống vòng lặp vô hạn)
+    done_domains = set()
     max_retries = 3
-    current_try = 0
 
-    while current_success < target_success:
+    for attempt in range(1, max_retries + 1):
         if stop_check and stop_check():
             return
 
-        current_try += 1
-        if current_try > max_retries:
-            status_signal.emit(emulator_name, f"Failed after {max_retries} retries. Skipping.")
-            print(f"[{emulator_name}] Max retries ({max_retries}) reached for '{keyword}'. Aborting current item.")
-            break
         try:
-            # ── SETUP PHASE ─────────────────────────────────────────
-            if needs_setup:
-                progress = f"[{current_success+1}/{target_success}]"
-
-                # 1. Wake + unlock
-                from app.automation.chrome_utils import wake_and_unlock, dismiss_location_popup
+            if attempt > 1:
                 wake_and_unlock(d, emulator_name=emulator_name, status_signal=status_signal)
 
-                # 2. Clear + mở Google app
-                if clear_chrome:
-                    status_signal.emit(emulator_name, f"{progress} Opening Google (Clean)...")
-                else:
-                    status_signal.emit(emulator_name, f"{progress} Opening Google (Preserved)...")
-                try:
-                    d.app_stop(app_pkg)
-                    if clear_chrome:
-                        d.app_clear(app_pkg)
-                except Exception:
-                    pass
-                d.app_start(app_pkg)
-                random_sleep(3, 5)
+            label = f"[{len(done_domains)}/{len(target_domains)}]"
+            status_signal.emit(emulator_name, f"{label} Searching...")
 
-                # 3. Bỏ qua popup chào / account / notification của Google app
-                status_signal.emit(emulator_name, f"{progress} Skip setup...")
-                dismiss_google_app_setup(d)
-                random_sleep(0.6, 1.2)
+            _do_search(d, emulator_name, keyword, clear_chrome=(attempt == 1 and clear_chrome))
+            dismiss_location_popup(d, emulator_name)
 
-                # ── NHẬP KEYWORD VÀO Ô SEARCH CỦA GOOGLE APP ──
-                status_signal.emit(emulator_name, f"{progress} Loading Search...")
-
-                # Click vào search box ở màn hình chính
-                search_box = _wait(d, RID_G_SEARCH_BOX, timeout=8)
-                if not search_box:
-                    try:
-                        cand = d(descriptionContains="Search")
-                        if cand.exists:
-                            search_box = cand
-                    except Exception:
-                        pass
-                if not search_box:
-                    try:
-                        cand = d(textContains="Search")
-                        if cand.exists:
-                            search_box = cand
-                    except Exception:
-                        pass
-
-                if search_box:
-                    try:
-                        search_box.click()
-                    except Exception as e:
-                        print(f"[{emulator_name}] click search box err: {e}")
-                    random_sleep(0.6, 1.2)
-                else:
-                    print(f"[{emulator_name}] Google search box not found, fallback tap top")
-                    try:
-                        w, h = d.window_size()
-                        d.click(w // 2, int(h * 0.12))
-                        random_sleep(0.5, 1.0)
-                    except Exception:
-                        pass
-
-                # Nhập keyword vào ô input đã hiện sau khi tap
-                input_el = _wait(d, RID_G_SEARCH_INPUT, timeout=4)
-                if input_el:
-                    try:
-                        input_el.click()
-                    except Exception:
-                        pass
-                    random_sleep(0.2, 0.5)
-
-                # Nếu user pass URL thì search như keyword (Google app không mở URL trực tiếp)
-                d.send_keys(keyword, clear=True)
-                random_sleep(0.4, 0.8)
-                d.press("enter")
-                random_sleep(5, 8)  # Chờ kết quả tải
-
-                # 5b. Dismiss popup vị trí (kết quả Google render trong webview, popup vẫn cùng dạng)
+            status_signal.emit(emulator_name, f"{label} Waiting for ads...")
+            has_ads_found = False
+            for _ in range(12):
+                if stop_check and stop_check():
+                    return
+                dismiss_system_permission(d, emulator_name)
                 dismiss_location_popup(d, emulator_name)
+                if _has_ads(d):
+                    has_ads_found = True
+                    break
+                random_sleep(0.5, 1.0)
 
-                # 6. Xác nhận có quảng cáo không (Chờ tối đa 10s cho web tải)
-                status_signal.emit(emulator_name, f"{progress} Waiting for results...")
-                has_ads_found = False
-                for _ in range(10):
-                    if stop_check and stop_check():
-                        return
-                    if _has_ads(d):
-                        has_ads_found = True
+            if not has_ads_found:
+                status_signal.emit(emulator_name, f"No ads ({attempt}/{max_retries}) → Retry...")
+                random_sleep(1.5, 2.5)
+                continue
+
+            # Poll cho đến khi tìm thấy domain trong ads (tối đa 10s)
+            remaining_now = [dom for dom in target_domains if dom not in done_domains]
+            status_signal.emit(emulator_name, "Waiting domain in ads...")
+            domain_ready = False
+            for _ in range(20):
+                if stop_check and stop_check():
+                    return
+                dismiss_system_permission(d, emulator_name)
+                for dom in remaining_now:
+                    if _get_domain_coords(d, dom) is not None:
+                        domain_ready = True
                         break
-                    random_sleep(0.8, 1.5)
+                if domain_ready:
+                    break
+                time.sleep(0.5)
 
-                if not has_ads_found:
-                    status_signal.emit(emulator_name, "No Ads -> Restarting...")
-                    needs_setup = True
-                    random_sleep(2, 4)
-                    continue
+            if not domain_ready:
+                status_signal.emit(emulator_name, f"Domain not found ({attempt}/{max_retries}) → Retry...")
+                random_sleep(1.0, 2.0)
+                continue
 
-                needs_setup = False
+            scroll_count = 0
+            MAX_SCROLL = 6
 
-            # ── FIND & CLICK ALL ADS (scroll → click → stay → back → repeat) ──
-            progress = f"[{current_success+1}/{target_success}]"
-            if target_domain:
-                status_signal.emit(emulator_name, f"{progress} Finding: {target_domain}")
-                print(f"\n=======================================================")
-                print(f"[{emulator_name}] >>> MỤC TIÊU CẦN Click: '{target_domain}'")
-                print(f"=======================================================\n")
+            while True:
+                if stop_check and stop_check():
+                    return
 
-                seen_ads = set()
-                ads_clicked = 0        # số quảng cáo đã click trong lần search này
-                max_scrolls  = 6      # giới hạn scroll tối đa để tránh vòng lặp vô hạn
-                scroll_count = 0
-                any_found    = False   # có click ít nhất 1 ad không
+                remaining = [dom for dom in target_domains if dom not in done_domains]
+                if not remaining:
+                    print(f"[{emulator_name}] Tat ca {len(target_domains)} domain da click xong.")
+                    break
 
-                while scroll_count < max_scrolls:
-                    if stop_check and stop_check():
-                        return
+                # Tìm domain nào đang hiển thị
+                found_domain = None
+                for dom in remaining:
+                    pos = _get_domain_coords(d, dom)
+                    if pos is not None:
+                        found_domain = dom
+                        break
 
-                    # -- IN RA CÁC QUẢNG CÁO ĐANG HIỂN THỊ ĐỂ DEBUG --
-                    try:
-                        ads_els = d.xpath('//*[@resource-id="tads" or @resource-id="taw" or @resource-id="bottomads"]//*[@content-desc!=""]').all()
-                        for ad in ads_els:
-                            val = ad.info.get("contentDescription", "") or ad.info.get("text", "")
-                            if val and len(val) > 4 and val not in seen_ads:
-                                seen_ads.add(val)
-                                print(f"[{emulator_name}] SEEN AD: {val[:80].strip()}...")
-                    except Exception:
-                        pass
-
-                    el = _find_domain_in_ads(d, target_domain)
-                    if el:
-                        # Log ad info
-                        try:
-                            info = el.info
-                            text_val = info.get("text", "")
-                            desc_val = info.get("contentDescription", "")
-                            print(f"[{emulator_name}] FOUND AD #{ads_clicked+1} -> text: '{text_val}' | desc: '{desc_val}'")
-                        except Exception as e:
-                            print(f"[{emulator_name}] Could not read ad data: {e}")
-
-                        status_signal.emit(emulator_name, f"{progress} Clicking ad #{ads_clicked+1}...")
-                        random_sleep(0.5, 2.0)
-
-                        clicked = False
-                        try:
-                            bounds = el.info.get("bounds")
-                            if bounds:
-                                jitter_click(d, bounds, serial=emulator_name)
-                            elif hasattr(el, 'click'):
-                                el.click()
-                            else:
-                                d(text=el.info.get('text', '')).click()
-                            clicked = True
-                        except Exception as ce:
-                            print(f"[{emulator_name}] Click err: {ce}")
-
-                        if clicked:
-                            any_found = True
-                            ads_clicked += 1
-                            # ── Ở lại trang theo stay_time ──────────────────
-                            actual_stay = stay_time + random.randint(-5, 10)
-                            actual_stay = max(stay_time, actual_stay)  # tối thiểu đúng stay_time
-                            status_signal.emit(emulator_name, f"{progress} Ad #{ads_clicked} - Stay {actual_stay}s...")
-                            simulate_reading(d, actual_stay, stop_check, serial=emulator_name)
-
+                if found_domain:
+                    scroll_count = 0
+                    no_change_count = 0
+                    status_signal.emit(emulator_name, f"Clicking: {found_domain}")
+                    # Click NGAY — không sleep trước khi click
+                    if _click_domain(d, emulator_name, found_domain):
+                        done_domains.add(found_domain)
+                        status_signal.emit(emulator_name, f"Loading: {found_domain}...")
+                        # Đợi app chuyển sang browser
+                        deadline = time.time() + 10
+                        while time.time() < deadline:
                             if stop_check and stop_check():
                                 return
-
-                            # ── Back về trang kết quả ────────────────────────
-                            status_signal.emit(emulator_name, f"{progress} Back → tìm ad tiếp...")
                             try:
-                                d.press("back")
-                                random_sleep(2.0, 3.5)  # chờ trang kết quả load lại
+                                cur_pkg = d.current_app().get("package", "")
+                                if cur_pkg and cur_pkg != GOOGLE_APP_PKG:
+                                    print(f"[{emulator_name}] Web loaded in: {cur_pkg}")
+                                    break
                             except Exception:
                                 pass
-                            # Không tăng scroll_count sau khi back (tiếp tục từ vị trí cũ)
-                            continue
+                            time.sleep(0.5)
+                        random_sleep(1.5, 2.5)
+                        status_signal.emit(emulator_name, f"Stay {stay_time}s: {found_domain}")
+                        simulate_reading(d, stay_time, stop_check, serial=emulator_name)
 
-                    # Không thấy ad ở vị trí hiện tại → scroll xuống tìm tiếp
-                    human_scroll(d, direction="down")
-                    random_sleep(0.8, 1.5)
-                    scroll_count += 1
+                        if [dom for dom in target_domains if dom not in done_domains]:
+                            d.press("back")
+                            random_sleep(0.8, 1.5)
+                            prev_texts = None
+                            no_change_count = 0
+                    continue
 
-                # Kết thúc vòng lặp
-                if any_found:
-                    current_success += 1
-                    status_signal.emit(emulator_name, f"Done {current_success}/{target_success} ({ads_clicked} ads clicked)")
-                    needs_setup = True  # Restart search cho lần tiếp theo
-                else:
-                    status_signal.emit(emulator_name, f"{progress} No ads found → Retry...")
-                    needs_setup = True
-                    random_sleep(2, 5)
+                # Domain không thấy → scroll xuống thử lại
+                scroll_count += 1
+                if scroll_count > MAX_SCROLL:
+                    print(f"[{emulator_name}] Scroll {MAX_SCROLL} lan, khong thay: {remaining}")
+                    break
+                status_signal.emit(emulator_name, f"Scroll {scroll_count}/{MAX_SCROLL} - tim {remaining[0]}...")
+                human_scroll(d, direction="down")
+                random_sleep(0.5, 0.8)
 
+            status_signal.emit(emulator_name, f"Done {len(done_domains)}/{len(target_domains)} clicked")
+            break
 
         except Exception as e:
-            status_signal.emit(emulator_name, f"Err: {str(e)[:20]}")
             print(f"[{emulator_name}] Error: {e}")
-            needs_setup = True
-            random_sleep(2, 5)
+            status_signal.emit(emulator_name, f"Err: {str(e)[:20]}")
+            random_sleep(1.5, 3.0)
 
     status_signal.emit(emulator_name, "All Done")

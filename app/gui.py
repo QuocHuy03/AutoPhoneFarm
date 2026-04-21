@@ -18,6 +18,137 @@ import requests
 import os
 
 
+def _set_device_language(d, serial, lang="en"):
+    """
+    Đổi ngôn ngữ Android qua Settings UI.
+    lang: "en" → English (United States), "vi" → Tiếng Việt (Việt Nam)
+    """
+    import time as _t
+
+    if lang == "en":
+        target_texts = ["English", "English (United States)"]
+        add_texts    = ["Add a language", "Thêm ngôn ngữ"]
+        search_query = "English"
+        region_texts = ["United States", "Hoa Kỳ"]
+    else:
+        target_texts = ["Tiếng Việt", "Vietnamese"]
+        add_texts    = ["Add a language", "Thêm ngôn ngữ"]
+        search_query = "Tiếng Việt"
+        region_texts = ["Việt Nam", "Vietnam"]
+
+    # 1. Mở Language settings
+    d.shell("am start -a android.settings.LOCALE_SETTINGS")
+    _t.sleep(2)
+
+    def _find_any(texts):
+        for txt in texts:
+            try:
+                el = d(textContains=txt)
+                if el.exists:
+                    return el, txt
+            except Exception:
+                pass
+        return None, None
+
+    # 2. Kiểm tra đã có ngôn ngữ target chưa
+    el, found = _find_any(target_texts)
+    if el:
+        # Đã có → kéo lên đầu (nếu chưa phải đầu tiên)
+        _move_lang_to_top(d, serial, found)
+        return
+
+    # 3. Chưa có → bấm "Add a language"
+    add_el, _ = _find_any(add_texts)
+    if add_el:
+        add_el.click()
+        _t.sleep(1.5)
+
+    # 4. Search ngôn ngữ
+    for _ in range(5):
+        try:
+            search_el = d(className="android.widget.EditText")
+            if search_el.wait(timeout=3):
+                search_el.click()
+                _t.sleep(0.3)
+                d.send_keys(search_query, clear=True)
+                _t.sleep(1.5)
+                break
+        except Exception:
+            _t.sleep(0.5)
+
+    # 5. Chọn ngôn ngữ trong kết quả search
+    el, found = _find_any(target_texts)
+    if el:
+        el.click()
+        _t.sleep(1.5)
+    else:
+        print(f"[{serial}] Không tìm thấy ngôn ngữ '{search_query}'")
+        return
+
+    # 6. Chọn region nếu xuất hiện
+    reg_el, _ = _find_any(region_texts)
+    if reg_el:
+        reg_el.click()
+        _t.sleep(1.5)
+
+    # 7. Bấm Apply/OK nếu có
+    for txt in ["Apply", "Áp dụng", "OK", "Done", "Xong"]:
+        try:
+            el = d(text=txt)
+            if el.exists:
+                el.click()
+                _t.sleep(0.5)
+                break
+        except Exception:
+            pass
+
+    # 8. Kéo lên đầu danh sách
+    _t.sleep(1)
+    el, found = _find_any(target_texts)
+    if el:
+        _move_lang_to_top(d, serial, found)
+
+
+def _move_lang_to_top(d, serial, lang_text):
+    """Kéo ngôn ngữ lên vị trí đầu bằng drag handle (icon ☰ bên phải item)."""
+    import time as _t
+    try:
+        el = d(textContains=lang_text)
+        if not el.exists:
+            return
+        info = el.info
+        bounds = info.get("bounds", {})
+        if not bounds:
+            return
+
+        w, h = d.window_size()
+        item_cy = (bounds["top"] + bounds["bottom"]) // 2
+
+        # Drag handle nằm ở cột phải màn hình, cùng hàng với text
+        handle_x = int(w * 0.92)
+        handle_y = item_cy
+        target_y = int(h * 0.15)   # kéo lên gần đầu danh sách
+
+        print(f"[{serial}] Dragging handle ({handle_x},{handle_y}) → ({handle_x},{target_y})")
+        # duration dài để hệ thống nhận ra long-press + drag
+        d.drag(handle_x, handle_y, handle_x, target_y, duration=1.2)
+        _t.sleep(1.0)
+
+        # Bấm Apply/OK nếu xuất hiện
+        for txt in ["Apply", "Áp dụng", "OK"]:
+            try:
+                btn = d(text=txt)
+                if btn.exists:
+                    btn.click()
+                    _t.sleep(0.5)
+                    break
+            except Exception:
+                pass
+        print(f"[{serial}] Đã kéo '{lang_text}' lên đầu")
+    except Exception as e:
+        print(f"[{serial}] move_to_top err: {e}")
+
+
 class MainApp(QMainWindow):
     proxy_cell_update = pyqtSignal(str, str)  # (serial, ip) – thread-safe UI update
     def __init__(self):
@@ -702,7 +833,9 @@ class MainApp(QMainWindow):
             return
 
         # Scan folder apk/
-        apk_folder = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "apk")
+        import sys
+        base = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        apk_folder = os.path.join(base, "apk")
         if not os.path.isdir(apk_folder):
             os.makedirs(apk_folder, exist_ok=True)
 
@@ -851,7 +984,7 @@ class MainApp(QMainWindow):
         """Worker — pre-grant Chrome geolocation cho 1 phone."""
         try:
             import uiautomator2 as u2
-            from app.automation.chrome_utils import dismiss_location_popup
+            from app.automation.google_utils import dismiss_location_popup
             from app.automation.gps_helper import setup_fake_gps_smart
 
             CHROME_PKG = "com.android.chrome"
@@ -875,30 +1008,6 @@ class MainApp(QMainWindow):
                 )
             else:
                 self.updateDeviceStatus(serial, "⚠ Lexa GPS fail → vẫn tiếp tục Chrome")
-
-            # 0.5. Setup proxy qua Tun2TAP TRƯỚC khi mở Chrome.
-            proxy_type = cfg.get("proxy_type", "http")
-            if proxy:
-                self.updateDeviceStatus(serial, f"Tun2TAP setup [{proxy_type.upper()}]...")
-                try:
-                    import uiautomator2 as u2
-                    from app.automation import tun2tap_helper
-                    d_tmp = u2.connect(serial)
-                    ok = tun2tap_helper.setup_and_connect(
-                        d_tmp, proxy, proxy_type, emulator_name=serial,
-                    )
-                    if ok:
-                        self.proxy_cell_update.emit(serial, f"[TUN-{proxy_type.upper()}] {proxy}")
-                        self.updateDeviceStatus(serial, f"Tun2TAP OK -> mo Chrome...")
-                        print(f"[{serial}] Tun2TAP connected OK")
-                        time.sleep(1.0)
-                    else:
-                        self.updateDeviceStatus(serial, "Tun2TAP fail -> van tiep tuc Chrome")
-                except Exception as e:
-                    print(f"[{serial}] Tun2TAP setup err: {e}")
-                    self.updateDeviceStatus(serial, "Tun2TAP err -> van tiep tuc Chrome")
-            else:
-                print(f"[{serial}] Khong co proxy -> bo qua Set Proxy")
 
             # 1. Tắt overlay block (Lexa + ahapps) để Android không chặn permission popup
             ADB.run(serial, "shell appops set com.lexa.fakegps SYSTEM_ALERT_WINDOW deny")
@@ -927,29 +1036,6 @@ class MainApp(QMainWindow):
             # 5. Connect uiautomator2 và auto-click "Cho phép" trên popup
             d = u2.connect(serial)
 
-            # 5a. Chrome welcome screen — BẮT BUỘC dismiss trước khi search.
-            #     dismiss_chrome_setup() xử lý cả 2 flow:
-            #       - Flow A (Chrome mới): "Đồng ý và tiếp tục" → No thanks sync
-            #       - Flow B (Chrome có sign-in): "Sử dụng mà không cần tài khoản"
-            #         → "Xem thêm" x2 → "Tôi hiểu"
-            self.updateDeviceStatus(serial, "Dismiss Chrome welcome...")
-            try:
-                from app.automation.chrome_utils import dismiss_chrome_setup
-                dismiss_chrome_setup(d)
-            except Exception as e:
-                print(f"[{serial}] dismiss_chrome_setup err: {e}")
-
-            # Backup: nút "Sử dụng mà không cần tài khoản" / "Use without an account"
-            # phòng trường hợp dismiss_chrome_setup miss
-            for txt in ["Sử dụng mà không cần tài khoản", "Use without an account",
-                        "Không, cảm ơn", "No thanks", "Skip"]:
-                try:
-                    el = d(textContains=txt)
-                    if el.wait(timeout=1.0):
-                        el.click()
-                        time.sleep(0.8)
-                except Exception:
-                    pass
 
             time.sleep(2)
 
@@ -1078,6 +1164,11 @@ class MainApp(QMainWindow):
             if granted:
                 self.updateDeviceStatus(serial, "✅ Chrome Location đã setup")
                 print(f"[{serial}] ✅ Chrome geolocation pre-granted cho google.com")
+                # Lưu flag để khi chạy ads không clear Chrome nữa
+                if serial not in self.device_config:
+                    self.device_config[serial] = {}
+                self.device_config[serial]["chrome_location_setup"] = True
+                self.saveConfig()
             else:
                 self.updateDeviceStatus(serial, "⚠ Setup không thấy popup - có thể đã grant từ trước")
                 print(f"[{serial}] ⚠ Không thấy popup geolocation - có thể đã grant rồi")
@@ -1089,6 +1180,27 @@ class MainApp(QMainWindow):
         except Exception as e:
             self.updateDeviceStatus(serial, f"Setup err: {str(e)[:30]}")
             print(f"[{serial}] Setup Chrome Location err: {e}")
+
+    def setDeviceLangSelected(self, lang="en"):
+        """Đổi ngôn ngữ điện thoại qua Settings UI (uiautomator2)."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        label = "English" if lang == "en" else "Tiếng Việt"
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            self.updateDeviceStatus(serial, f"Đổi ngôn ngữ → {label}...")
+            def do_set(s=serial, lg=lang, lbl=label):
+                try:
+                    import uiautomator2 as u2
+                    d = u2.connect(s)
+                    _set_device_language(d, s, lg)
+                    self.updateDeviceStatus(s, f"Ngôn ngữ → {lbl} ✓")
+                except Exception as e:
+                    print(f"[{s}] setLang err: {e}")
+                    self.updateDeviceStatus(s, f"Đổi lang lỗi: {str(e)[:20]}")
+            t = threading.Thread(target=do_set, daemon=True)
+            t.start()
 
     def clearGoogleServicesSelected(self):
         """Clear cache and force stop Google Play Services & Vending on selected devices."""
@@ -1142,36 +1254,45 @@ class MainApp(QMainWindow):
             new_data = dlg.get_data()
             cfg.update(new_data)
             self.saveConfig()
-            
-            # Áp dụng proxy vào thiết bị ngay lập tức qua Tun2TAP
-            proxy_val = new_data.get("proxy", "")
-            proxy_type = new_data.get("proxy_type", "http")
-            if proxy_val:
-                self.updateDeviceStatus(serial, f"Tun2TAP setup [{proxy_type.upper()}]: {proxy_val}")
-                def do_set_proxy(s=serial, p=proxy_val, pt=proxy_type):
-                    import uiautomator2 as u2
-                    from app.automation import tun2tap_helper
-                    try:
-                        d = u2.connect(s)
-                        ok = tun2tap_helper.setup_and_connect(d, p, pt, emulator_name=s)
-                        if ok:
-                            self.proxy_cell_update.emit(s, f"[TUN-{pt.upper()}] {p}")
-                            self.updateDeviceStatus(s, f"Tun2TAP OK [{pt.upper()}]")
-                        else:
-                            self.updateDeviceStatus(s, "Tun2TAP fail - check log")
-                    except Exception as e:
-                        print(f"[{s}] Tun2TAP err: {e}")
-                        self.updateDeviceStatus(s, "Tun2TAP lỗi - check log")
-                t = threading.Thread(target=do_set_proxy, daemon=True)
-                t.start()
-            else:
-                # Nếu để trống proxy thì tắt Tun2TAP
-                from app.automation import tun2tap_helper
-                tun2tap_helper.force_stop(serial)
-                self.proxy_cell_update.emit(serial, "None")
-            
             self.refreshDevices()
-            QMessageBox.information(self, "Lưu thành công", f"Đã cập nhật Proxy cho {serial}")
+            QMessageBox.information(self, "Lưu thành công",
+                f"Đã lưu proxy cho {serial}.\nBấm 'Add Proxy' để kết nối Tun2TAP.")
+
+    def applyProxySelected(self):
+        """Kết nối Tun2TAP cho các thiết bị đã chọn dùng proxy đã lưu trong config."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            cfg = self.device_config.get(serial, {})
+            proxy_val = cfg.get("proxy", "")
+            proxy_type = cfg.get("proxy_type", "http")
+            if not proxy_val:
+                self.updateDeviceStatus(serial, "Chưa có proxy — Set Proxy trước")
+                continue
+            self.updateDeviceStatus(serial, f"Tun2TAP [{proxy_type.upper()}] đang kết nối...")
+            def do_apply(s=serial, p=proxy_val, pt=proxy_type):
+                import uiautomator2 as u2
+                from app.automation import tun2tap_helper
+                try:
+                    d = u2.connect(s)
+                    ok = tun2tap_helper.setup_and_connect(d, p, pt, emulator_name=s)
+                    if ok:
+                        self.proxy_cell_update.emit(s, f"[TUN-{pt.upper()}] {p}")
+                        self.updateDeviceStatus(s, f"Tun2TAP OK [{pt.upper()}]")
+                    else:
+                        self.updateDeviceStatus(s, "Tun2TAP fail - check log")
+                except Exception as e:
+                    print(f"[{s}] Tun2TAP err: {e}")
+                    self.updateDeviceStatus(s, "Tun2TAP lỗi - check log")
+                finally:
+                    try:
+                        RealPhone.restore_keyboard(s)
+                    except Exception:
+                        pass
+            t = threading.Thread(target=do_apply, daemon=True)
+            t.start()
 
     def bulkAddProxy(self):
         """Gán proxy hàng loạt: mỗi dòng proxy cho 1 thiết bị theo thứ tự."""
@@ -1187,7 +1308,6 @@ class MainApp(QMainWindow):
                 QMessageBox.warning(self, "Lỗi", "Danh sách proxy trống.")
                 return
 
-            self._pushGpsCoordsToHelper()
             count = min(len(proxy_lines), len(self.devices))
             for i in range(count):
                 serial = self.devices[i]["serial"]
@@ -1197,48 +1317,9 @@ class MainApp(QMainWindow):
                 self.device_config[serial]["proxy"] = proxy_val
                 self.device_config[serial]["proxy_type"] = proxy_type
 
-                # Áp dụng proxy qua Tun2TAP + sync GPS theo global mode (Setting tab)
-                gps_mode = self._currentGpsMode()
-                def do_set_proxy(s=serial, p=proxy_val, pt=proxy_type, m=gps_mode):
-                    import uiautomator2 as u2
-                    from app.automation import tun2tap_helper
-                    from app.automation.gps_helper import setup_fake_gps_smart
-
-                    # 1. Set proxy qua Tun2TAP
-                    try:
-                        d = u2.connect(s)
-                        ok = tun2tap_helper.setup_and_connect(d, p, pt, emulator_name=s)
-                        if ok:
-                            self.proxy_cell_update.emit(s, f"[TUN-{pt.upper()}] {p}")
-                            self.updateDeviceStatus(s, "Tun2TAP OK")
-                        else:
-                            self.updateDeviceStatus(s, "Tun2TAP lỗi")
-                            return
-                    except Exception as e:
-                        print(f"[{s}] Tun2TAP err: {e}")
-                        self.updateDeviceStatus(s, "Tun2TAP lỗi")
-                        return
-
-                    # 2. Sync fake GPS theo gps_mode (ip / random_file)
-                    label = "Random từ file..." if m == "random_file" else "Sync GPS theo IP..."
-                    self.updateDeviceStatus(s, label)
-                    gps_ok, loc = setup_fake_gps_smart(s, p, gps_mode=m)
-                    if gps_ok and loc:
-                        src = "🎲" if m == "random_file" else "✓"
-                        self.updateDeviceStatus(
-                            s, f"{src} Proxy+GPS ({loc.get('city','?')}, {loc.get('country','?')})"
-                        )
-                    elif loc:
-                        self.updateDeviceStatus(s, f"Proxy ✓, GPS lỗi (cài Lexa?)")
-                    else:
-                        self.updateDeviceStatus(s, "Proxy ✓, GPS skip (lookup fail)")
-
-                t = threading.Thread(target=do_set_proxy, daemon=True)
-                t.start()
-
             self.saveConfig()
             self.refreshDevices()
-            msg = f"Đã gán proxy cho {count} thiết bị."
+            msg = f"Đã lưu proxy cho {count} thiết bị.\nBấm 'Add Proxy' để kết nối Tun2TAP."
             if len(proxy_lines) > len(self.devices):
                 msg += f"\n⚠ Dư {len(proxy_lines) - len(self.devices)} proxy (không đủ thiết bị)."
             elif len(proxy_lines) < len(self.devices):
@@ -1310,12 +1391,18 @@ class MainApp(QMainWindow):
             except:
                 tm_loc = tm_isp = 0
 
+            # Nếu đã setup Chrome Location rồi thì không clear Chrome
+            chrome_location_done = cfg.get("chrome_location_setup", False)
+            effective_clear_chrome = do_clear_chrome and not chrome_location_done
+            if chrome_location_done and do_clear_chrome:
+                print(f"[{serial}] Chrome Location đã setup → skip clear Chrome")
+
             data_list = []
             item_data = self.tableWidget.item(row, 4) # Col 4
             table_data = item_data.text().strip() if item_data else ""
             if table_data:
-                data_list = [table_data]
-            else:
+                data_list = [x.strip() for x in table_data.split("\n") if x.strip()]
+            if not data_list:
                 global_data = self.dataInputArea.toPlainText().strip().split("\n")
                 data_list = [x.strip() for x in global_data if x.strip()]
 
@@ -1346,7 +1433,7 @@ class MainApp(QMainWindow):
                 tm_isp=tm_isp,
                 reset_3g=do_reset_3g,
                 reset_3g_wait=reset_wait,
-                clear_chrome=do_clear_chrome,
+                clear_chrome=effective_clear_chrome,
                 proxy_type=proxy_type
             )
             worker.moveToThread(thread)
@@ -1413,44 +1500,59 @@ class ButtonPanel(QWidget):
         self.wakeAllBtn = QPushButton("Wake All (Bật Sáng)")
         self.wakeAllBtn.setObjectName("warnBtn")
         self.killAppsBtn = QPushButton("Kill Apps (Về Home)")
-        self.clearChromeBtn = QPushButton("Xóa Chrome")
-        self.clearChromeBtn.setObjectName("warnBtn")
         self.installApkBtn = QPushButton("Cài APK")
+
+        self.reset3gBtn = QPushButton("Reset 3G")
+        self.reset3gBtn.setObjectName("warnBtn")
+        self.rebootBtn = QPushButton("Reboot")
+        self.rebootBtn.setObjectName("warnBtn")
 
         grid.addWidget(self.wakeAllBtn, 0, 0)
         grid.addWidget(self.killAppsBtn, 0, 1)
-        grid.addWidget(self.clearChromeBtn, 0, 2)
-        grid.addWidget(self.installApkBtn, 0, 3)
+        grid.addWidget(self.installApkBtn, 0, 2)
+        grid.addWidget(self.reset3gBtn, 0, 3)
 
         # ── Row 1 ─────────────────────────────────────────────────
         self.checkIPBtn = QPushButton("Check IP")
         self.checkIPBtn.setStyleSheet(
             "background-color: #fab387; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
         )
-        self.removeProxyBtn = QPushButton("Xóa Proxy HTTP")
-        self.reset3gBtn = QPushButton("Reset 3G")
-        self.reset3gBtn.setObjectName("warnBtn")
-        self.rebootBtn = QPushButton("Reboot")
-        self.rebootBtn.setObjectName("warnBtn")
+        self.addProxyBtn = QPushButton("Add Proxy (Tun2TAP)")
+        self.addProxyBtn.setStyleSheet(
+            "background-color: #89dceb; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
+        )
+        self.removeProxyBtn = QPushButton("Xóa Proxy")
 
         grid.addWidget(self.checkIPBtn, 1, 0)
-        grid.addWidget(self.removeProxyBtn, 1, 1)
-        grid.addWidget(self.reset3gBtn, 1, 2)
+        grid.addWidget(self.addProxyBtn, 1, 1)
+        grid.addWidget(self.removeProxyBtn, 1, 2)
         grid.addWidget(self.rebootBtn, 1, 3)
 
-        # ── Row 2 ─ Setup Chrome geolocation (chạy 1 lần / sau khi clear) ─
+        # ── Row 2 ─ Lang + Setup Chrome ───────────────────────────────────
+        self.setLangViBtn = QPushButton("📱 Phone → Tiếng Việt")
+        self.setLangViBtn.setStyleSheet(
+            "background-color: #cba6f7; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
+        )
+        self.setLangEnBtn = QPushButton("📱 Phone → English")
+        self.setLangEnBtn.setStyleSheet(
+            "background-color: #89dceb; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
+        )
+        grid.addWidget(self.setLangViBtn, 2, 0, 1, 2)
+        grid.addWidget(self.setLangEnBtn, 2, 2, 1, 2)
+
+        # ── Row 3 ─ Setup Chrome geolocation (chạy 1 lần / sau khi clear) ─
         self.setupChromeLocBtn = QPushButton("🌍 Setup Chrome Location (chạy 1 lần)")
         self.setupChromeLocBtn.setStyleSheet(
             "background-color: #f9e2af; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
         )
-        grid.addWidget(self.setupChromeLocBtn, 2, 0, 1, 4)
+        grid.addWidget(self.setupChromeLocBtn, 3, 0, 1, 4)
 
-        # ── Row 3 ─────────────────────────────────────────────────
+        # ── Row 4 ─────────────────────────────────────────────────
         self.resetNormalBtn = QPushButton("⟲ Reset device")
         self.resetNormalBtn.setStyleSheet(
             "background-color: #94e2d5; color: #11111b; font-weight: bold; font-size: 13px; border-radius: 4px; padding: 8px;"
         )
-        grid.addWidget(self.resetNormalBtn, 3, 0, 1, 4)
+        grid.addWidget(self.resetNormalBtn, 4, 0, 1, 4)
 
         for col in range(4):
             grid.setColumnStretch(col, 1)
@@ -1481,14 +1583,15 @@ class ButtonPanel(QWidget):
         self.wakeAllBtn.clicked.connect(self.main_app.wakeUpAllSelected)
         self.installApkBtn.clicked.connect(self.main_app.installApkSelected)
         self.killAppsBtn.clicked.connect(self.main_app.killAppsSelected)
-        self.clearChromeBtn.clicked.connect(self.main_app.clearChromeSelected)
-
         self.checkIPBtn.clicked.connect(self.main_app.checkIPSelected)
+        self.addProxyBtn.clicked.connect(self.main_app.applyProxySelected)
         self.removeProxyBtn.clicked.connect(self.main_app.removeProxySelected)
         self.reset3gBtn.clicked.connect(self.main_app.reset3GSelected)
         self.rebootBtn.clicked.connect(self.main_app.rebootSelected)
         self.resetNormalBtn.clicked.connect(self.main_app.resetToNormalSelected)
         self.setupChromeLocBtn.clicked.connect(self.main_app.setupChromeLocationSelected)
+        self.setLangViBtn.clicked.connect(lambda: self.main_app.setDeviceLangSelected("vi"))
+        self.setLangEnBtn.clicked.connect(lambda: self.main_app.setDeviceLangSelected("en"))
         
         self.startBtn.clicked.connect(lambda: self.main_app.startAutomation(mode="search"))
         self.stopBtn.clicked.connect(self.main_app.stopAutomation)

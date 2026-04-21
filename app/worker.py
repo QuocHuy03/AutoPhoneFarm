@@ -70,7 +70,7 @@ class Worker(QObject):
 
                 # Sử dụng dữ liệu theo đúng thứ tự (không xáo trộn)
                 working_data = self.data_list.copy()
-                print(f"[{self.serial}] Vòng {rep+1} - Data: {len(working_data)} items")
+                print(f"[{self.serial}] Vòng {rep+1} - Data: {len(working_data)} items: {working_data}")
 
                 # ── IP Rotation (Chạy 1 lần cho mỗi vòng lặp - 1 IP cho toàn bộ keyword) ────────────────────────────────
                 progress_rep = f"[Vòng {rep+1}]"
@@ -109,57 +109,44 @@ class Worker(QObject):
                     RealPhone.reset_3g(self.serial, self.reset_3g_wait)
                     self._emit(f"{progress_rep} 3G Reconnected")
 
-                else:
-                    # Static proxy (set once cho vòng đầu)
-                    if rep == 0:
-                        if self.proxy:
-                            ok = tun2tap_helper.setup_and_connect(
-                                d, self.proxy, self.proxy_type,
-                                emulator_name=self.serial,
-                                status_signal=self.status_update,
-                            )
-                            if ok:
-                                self._emit(f"Tun2TAP ON [{self.proxy_type.upper()}]")
-                            else:
-                                self._emit(f"Tun2TAP fail [{self.proxy_type.upper()}]")
-                            # Cập nhật cột Proxy/IP trên giao diện
-                            self.proxy_update.emit(self.serial, self.proxy)
-                        else:
-                            tun2tap_helper.force_stop(self.serial)
-                        time.sleep(2)
+                # ── Reset Google app trước khi chạy (xóa sạch data) ──
+                print(f"[{self.serial}] Reset Google app...")
+                self._emit(f"{progress_rep} Resetting Google...")
+                try:
+                    d.app_stop("com.google.android.googlequicksearchbox")
+                    d.app_clear("com.google.android.googlequicksearchbox")
+                    print(f"[{self.serial}] Google app cleared.")
+                except Exception as e:
+                    print(f"[{self.serial}] Reset Google err: {e}")
+                random_sleep(1, 2)
 
-                # ── Mở ip.me trên Chrome để hiển thị IP trước khi chạy task ──
-                self._emit(f"{progress_rep} Checking IP (ip.me)...")
-                from app.automation.chrome_utils import dismiss_chrome_setup, wake_and_unlock
-                wake_and_unlock(d, emulator_name=self.serial, status_signal=self.status_update)
-                d.app_start("com.android.chrome")
-                time.sleep(2)
-                dismiss_chrome_setup(d)
+                # Gom domain theo keyword: cùng keyword → 1 lần search, click tất cả domain
+                from collections import defaultdict
+                keyword_groups = defaultdict(list)
+                for item in working_data:
+                    if "|" in item:
+                        kw, domain = item.split("|", 1)
+                        keyword_groups[kw.strip()].append(domain.strip())
+                    else:
+                        keyword_groups["diệt mối"].append(item.strip())
 
-                d.shell('am start -a android.intent.action.VIEW -d "https://ip.me" com.android.chrome')
-                random_sleep(3, 5)
-
-                random_sleep(2, 3)
-
-                for index, data_item in enumerate(working_data):
+                kw_list = list(keyword_groups.items())
+                for index, (keyword, domains) in enumerate(kw_list):
                     if not self._is_running:
                         break
 
-                    progress = f"[Vòng {rep+1}][{index+1}/{len(working_data)}]"
-
-                    if "|" in data_item:
-                        keyword, target_domain = data_item.split("|", 1)
-                    else:
-                        keyword, target_domain = "diệt mối", data_item or None
+                    progress = f"[Vòng {rep+1}][{index+1}/{len(kw_list)}]"
 
                     # ── Delay giữa các task (anti-detect) ───────────
                     if index > 0:
                         inter_task_delay(serial=self.serial)
 
                     # ── Run automation ─────────────────────────────
+                    print(f"[{self.serial}] {progress} Search: '{keyword}' → {domains}")
+                    self._emit(f"{progress} '{keyword}' ({len(domains)} domains)")
                     try:
                         run_chrome_search(
-                            d, target_domain, self.serial,
+                            d, domains, self.serial,
                             self.status_update, self.stay_time,
                             keyword, self.xpath_timeout,
                             clear_chrome=self.clear_chrome,
@@ -175,13 +162,6 @@ class Worker(QObject):
             self._emit(f"Error: {str(e)[:20]}")
         finally:
             # ── Cleanup: Tắt Tun2TAP + khôi phục bàn phím về ban đầu ──
-            try:
-                self._emit("Cleaning up...")
-                tun2tap_helper.force_stop(self.serial)
-                self.proxy_update.emit(self.serial, "None")
-                print(f"[{self.serial}] Tun2TAP stopped (cleanup)")
-            except Exception as cleanup_err:
-                print(f"[{self.serial}] Tun2TAP cleanup error: {cleanup_err}")
             try:
                 RealPhone.restore_keyboard(self.serial)
                 print(f"[{self.serial}] Keyboard restored (cleanup)")

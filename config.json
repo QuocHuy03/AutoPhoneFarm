@@ -1,8 +1,8 @@
 {
     "stay_time": "10",
-    "data_list": "diệt mối|dietmoinhanh365.com",
+    "data_list": "diệt mối|dietmoinhanh365.com\ndiệt mối|dietmoinhanh365.com",
     "xpath_timeout": "20",
-    "repeat_count": "1",
+    "repeat_count": "5",
     "use_tmproxy": false,
     "reset_3g": false,
     "reset_3g_wait": "8",
@@ -22,8 +22,10 @@
             "tm_key": "78958d1a66ce02308440acdfc3b73c9f",
             "tm_loc": "9",
             "tm_isp": "0",
-            "data": "",
-            "gmail": "hoofqthais@gmail.com|h3BPmhRMYUj|onm7ito2fhel3sfhzdvpjxphrtieqkgr"
+            "data": "diệt mối|dietmoinhanh365.com",
+            "gmail": "hoofqthais@gmail.com|h3BPmhRMYUj|onm7ito2fhel3sfhzdvpjxphrtieqkgr",
+            "proxy": "0938202044.duckdns.org:8007:2hieu-proxy6-9:2hieu-proxy6-9",
+            "proxy_type": "http"
         },
         "emulator-5554": {
             "proxy": "0938202044.duckdns.org:8006:2hieu-proxy6-9:2hieu-proxy6-9",
