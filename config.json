@@ -1,6 +1,6 @@
 {
     "stay_time": "10",
-    "data_list": "diệt mối|dietmoinhanh365.com\ndiệt mối|dietmoinhanh365.com",
+    "data_list": "diệt mối|dietcontrungsaonam.com",
     "xpath_timeout": "20",
     "repeat_count": "5",
     "use_tmproxy": false,
@@ -22,7 +22,7 @@
             "tm_key": "78958d1a66ce02308440acdfc3b73c9f",
             "tm_loc": "9",
             "tm_isp": "0",
-            "data": "diệt mối|dietmoinhanh365.com",
+            "data": "diệt mối|dietcontrungsaonam.com",
             "gmail": "hoofqthais@gmail.com|h3BPmhRMYUj|onm7ito2fhel3sfhzdvpjxphrtieqkgr",
             "proxy": "0938202044.duckdns.org:8007:2hieu-proxy6-9:2hieu-proxy6-9",
             "proxy_type": "http"
@@ -33,7 +33,7 @@
             "tm_key": "2e3999c9a7ad58dc2d1fc094fceb8db8",
             "tm_loc": "9",
             "tm_isp": "0",
-            "data": "diệt mối|dietmoinhanh365.com",
+            "data": "diệt mối|dietcontrungsaonam.com",
             "gmail": ""
         }
     }

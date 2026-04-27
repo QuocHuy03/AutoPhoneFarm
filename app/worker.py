@@ -3,7 +3,7 @@ from collections import defaultdict
 import uiautomator2 as u2
 from PyQt5.QtCore import pyqtSignal, QObject
 from utils.cb_helper import RealPhone, ADB
-from app.automation.chrome_search import run_chrome_search
+from app.automation.google_search import run_google_search
 from app.automation import tun2tap_helper
 from utils.api_helper import TMProxy
 from app.automation.anti_detect import inter_task_delay, random_sleep
@@ -156,11 +156,11 @@ class Worker(QObject):
                         inter_task_delay(serial=self.serial)
                     self._emit(f"{progress} '{keyword}' ({len(domains)} domains)")
                     try:
-                        run_chrome_search(
+                        run_google_search(
                             d, domains, self.serial,
                             self.status_update, self.stay_time,
                             keyword, self.xpath_timeout,
-                            clear_chrome=self.clear_chrome,
+                            clear_app=self.clear_chrome,
                             stop_check=lambda: not self._is_running
                         )
                     except Exception as task_error:

@@ -1072,6 +1072,80 @@ class MainApp(QMainWindow):
             t = threading.Thread(target=do_clear, daemon=True)
             t.start()
 
+    def dumpGoogleXMLSelected(self):
+        """Mở Google app trên device đầu tiên đang chọn → dump XML hierarchy → hiện dialog."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        serial = self.selected_devices[0]["serial"]
+        self.updateDeviceStatus(serial, "Đang lấy XML Google...")
+
+        def do_dump(s=serial):
+            try:
+                import uiautomator2 as u2
+                from datetime import datetime
+                d = u2.connect(s)
+                xml = d.dump_hierarchy()
+                ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+                safe_serial = s.replace(":", "_")
+                save_path = os.path.join(os.getcwd(), f"{safe_serial}_{ts}.xml")
+                with open(save_path, "w", encoding="utf-8") as f:
+                    f.write(xml)
+                self.updateDeviceStatus(s, f"XML saved ✓")
+                self._show_xml_dialog(s, xml, save_path)
+            except Exception as e:
+                self.updateDeviceStatus(s, f"XML err: {str(e)[:30]}")
+
+        import threading
+        threading.Thread(target=do_dump, daemon=True).start()
+
+    def _show_xml_dialog(self, serial, xml_text, save_path=None):
+        from PyQt5.QtCore import QMetaObject, Q_ARG, Qt as QtCore_Qt
+        from PyQt5.QtWidgets import QDialog, QVBoxLayout, QTextEdit, QPushButton, QHBoxLayout, QApplication
+        import sys
+
+        def _open():
+            dlg = QDialog(self)
+            dlg.setWindowTitle(f"XML Hierarchy – {serial}")
+            dlg.resize(900, 650)
+            layout = QVBoxLayout(dlg)
+
+            if save_path:
+                path_lbl = QLabel(f"💾 Đã lưu: {save_path}")
+                path_lbl.setStyleSheet("color:#a6e3a1; font-size:11px; padding:2px 0;")
+                path_lbl.setWordWrap(True)
+                layout.addWidget(path_lbl)
+
+            txt = QTextEdit()
+            txt.setPlainText(xml_text)
+            txt.setReadOnly(True)
+            txt.setStyleSheet(
+                "background:#1e1e2e; color:#cdd6f4; font-family: Consolas, monospace; font-size:11px;"
+            )
+            layout.addWidget(txt)
+
+            btn_row = QHBoxLayout()
+            btn_copy = QPushButton("Copy toàn bộ")
+            btn_copy.setStyleSheet(
+                "background:#89b4fa; color:#1e1e2e; font-weight:bold; border-radius:4px; padding:6px 14px;"
+            )
+            btn_copy.clicked.connect(lambda: QApplication.clipboard().setText(xml_text))
+            btn_close = QPushButton("Đóng")
+            btn_close.setStyleSheet(
+                "background:#f38ba8; color:#1e1e2e; font-weight:bold; border-radius:4px; padding:6px 14px;"
+            )
+            btn_close.clicked.connect(dlg.accept)
+            btn_row.addStretch()
+            btn_row.addWidget(btn_copy)
+            btn_row.addWidget(btn_close)
+            layout.addLayout(btn_row)
+
+            dlg.setStyleSheet("QDialog { background:#1e1e2e; }")
+            dlg.exec_()
+
+        from PyQt5.QtCore import QTimer
+        QTimer.singleShot(0, _open)
+
     def connectWifiDialog(self):
         """Custom styled dialog to connect WiFi ADB device."""
         dlg = StyledDialog("Ket noi WiFi ADB",
@@ -1383,26 +1457,14 @@ class ButtonPanel(QWidget):
         grid.addWidget(self.removeProxyBtn, 1, 2)
         grid.addWidget(self.rebootBtn, 1, 3)
 
-        # ── Row 2 ─ Lang + Setup Chrome ───────────────────────────────────
-        self.setLangViBtn = QPushButton("📱 Phone → Tiếng Việt")
-        self.setLangViBtn.setStyleSheet(
-            "background-color: #cba6f7; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
-        )
-        self.setLangEnBtn = QPushButton("📱 Phone → English")
-        self.setLangEnBtn.setStyleSheet(
-            "background-color: #89dceb; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
-        )
-        grid.addWidget(self.setLangViBtn, 2, 0, 1, 2)
-        grid.addWidget(self.setLangEnBtn, 2, 2, 1, 2)
-
-        # ── Row 3 ─ Setup GPS ─────────────────────────────────────────────
+        # ── Row 2 ─ Setup GPS ─────────────────────────────────────────────
         self.setupChromeLocBtn = QPushButton("🌍 Setup GPS Google (chạy 1 lần)")
         self.setupChromeLocBtn.setStyleSheet(
             "background-color: #f9e2af; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
         )
-        grid.addWidget(self.setupChromeLocBtn, 3, 0, 1, 4)
+        grid.addWidget(self.setupChromeLocBtn, 2, 0, 1, 4)
 
-        # ── Row 4 ─ Lock / Unlock rotation ───────────────────────────────
+        # ── Row 3 ─ Lock / Unlock rotation ───────────────────────────────
         self.lockRotationBtn = QPushButton("🔒 Khoá xoay màn hình")
         self.lockRotationBtn.setStyleSheet(
             "background-color: #89b4fa; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
@@ -1411,15 +1473,22 @@ class ButtonPanel(QWidget):
         self.unlockRotationBtn.setStyleSheet(
             "background-color: #a6adc8; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
         )
-        grid.addWidget(self.lockRotationBtn, 4, 0, 1, 2)
-        grid.addWidget(self.unlockRotationBtn, 4, 2, 1, 2)
+        grid.addWidget(self.lockRotationBtn, 3, 0, 1, 2)
+        grid.addWidget(self.unlockRotationBtn, 3, 2, 1, 2)
 
-        # ── Row 5 ─────────────────────────────────────────────────
+        # ── Row 4 ─────────────────────────────────────────────────
         self.resetNormalBtn = QPushButton("⟲ Reset device")
         self.resetNormalBtn.setStyleSheet(
             "background-color: #94e2d5; color: #11111b; font-weight: bold; font-size: 13px; border-radius: 4px; padding: 8px;"
         )
-        grid.addWidget(self.resetNormalBtn, 5, 0, 1, 4)
+        grid.addWidget(self.resetNormalBtn, 4, 0, 1, 4)
+
+        # ── Row 5 ─ Lấy XML Google ────────────────────────────────
+        self.dumpXmlBtn = QPushButton("🔍 Lấy XML Google (debug)")
+        self.dumpXmlBtn.setStyleSheet(
+            "background-color: #f9e2af; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
+        )
+        grid.addWidget(self.dumpXmlBtn, 5, 0, 1, 4)
 
         for col in range(4):
             grid.setColumnStretch(col, 1)
@@ -1459,11 +1528,9 @@ class ButtonPanel(QWidget):
         self.setupChromeLocBtn.clicked.connect(self.main_app.setupChromeLocationSelected)
         self.lockRotationBtn.clicked.connect(self.main_app.lockRotationSelected)
         self.unlockRotationBtn.clicked.connect(self.main_app.unlockRotationSelected)
-        self.setLangViBtn.clicked.connect(lambda: self.main_app.setDeviceLangSelected("vi"))
-        self.setLangEnBtn.clicked.connect(lambda: self.main_app.setDeviceLangSelected("en"))
-        
         self.startBtn.clicked.connect(lambda: self.main_app.startAutomation(mode="search"))
         self.stopBtn.clicked.connect(self.main_app.stopAutomation)
+        self.dumpXmlBtn.clicked.connect(self.main_app.dumpGoogleXMLSelected)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

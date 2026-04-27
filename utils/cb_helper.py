@@ -395,6 +395,57 @@ class RealPhone:
                 pass
 
     @staticmethod
+    def get_app_version(serial, package):
+        """Lấy versionName cao nhất của package (split APK có thể có nhiều dòng)."""
+        out = ADB.run(serial, f"shell pm dump {package}")
+        best_major = -1
+        best_ver = None
+        for line in out.splitlines():
+            line = line.strip()
+            if not line.startswith("versionName="):
+                continue
+            ver = line.split("=", 1)[1].strip()
+            try:
+                major = int(ver.split(".")[0])
+                if major > best_major:
+                    best_major = major
+                    best_ver = ver
+            except Exception:
+                if best_ver is None:
+                    best_ver = ver
+        return best_ver
+
+    @staticmethod
+    def get_sms_app(serial):
+        """
+        Tự detect app SMS đang cài trên máy.
+        Thử theo thứ tự ưu tiên, trả về package name đầu tiên tìm thấy.
+        """
+        candidates = [
+            "com.google.android.apps.messaging",   # Google Messages
+            "com.samsung.android.messaging",        # Samsung
+            "com.coloros.mms",                      # OPPO / Realme
+            "com.vivo.mms",                         # Vivo
+            "com.android.mms",                      # AOSP / Xiaomi MIUI
+            "com.miui.sms",                         # Xiaomi mới
+            "com.oppo.mms",                         # OPPO cũ
+        ]
+        out = ADB.run(serial, "shell pm list packages")
+        for pkg in candidates:
+            if f"package:{pkg}" in out:
+                return pkg
+        # Fallback: hỏi intent DEFAULT SMS handler
+        result = ADB.run(
+            serial,
+            "shell cmd package resolve-activity --brief -a android.intent.action.SENDTO -d sms:"
+        )
+        for line in result.splitlines():
+            line = line.strip()
+            if "/" in line and not line.startswith("No"):
+                return line.split("/")[0]
+        return None
+
+    @staticmethod
     def is_package_installed(serial, package):
         """Check xem 1 package có cài trên device chưa."""
         if not package:

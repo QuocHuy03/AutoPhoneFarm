@@ -5,26 +5,12 @@ from app.automation.anti_detect import random_sleep, human_scroll, simulate_read
 
 GOOGLE_APP_PKG = "com.google.android.googlequicksearchbox"
 
-RID_HOME_SEARCH    = "com.google.android.googlequicksearchbox:id/googleapp_search_box"
-RID_RESULT_SEARCH  = "com.google.android.googlequicksearchbox:id/googleapp_srp_search_box"
-RID_RESULT_TEXT    = "com.google.android.googlequicksearchbox:id/googleapp_srp_search_box_text"
-RID_WEBVIEW        = "com.google.android.googlequicksearchbox:id/webx_web_view"
-RID_G_SEARCH_INPUT = "com.google.android.googlequicksearchbox:id/search_src_text"
-
-SEARCH_BOX_RIDS = [
-    RID_HOME_SEARCH,
-    "com.google.android.googlequicksearchbox:id/search_box",
-    RID_G_SEARCH_INPUT,
-    "com.google.android.googlequicksearchbox:id/search_widget_text",
-]
-SEARCH_BOX_HINTS = ["Tim kiem", "Search", "Tim"]
+RID_HOME_SEARCH   = "com.google.android.googlequicksearchbox:id/googleapp_search_box"
+RID_HOME_FACADE   = "googleapp_facade_search_box"
+RID_RESULT_SEARCH = "com.google.android.googlequicksearchbox:id/googleapp_srp_search_box"
 
 ADS_LABELS = ["Duoc tai tro", "Quang cao", "Sponsored", "tai tro", "Ad",
               "Được tài trợ", "Quảng cáo"]
-HIDE_ADS_LABELS = [
-    "Ẩn kết quả được tài trợ", "Hide this ad",
-    "Why this ad?", "Tại sao là quảng cáo này?",
-]
 
 
 def dismiss_google_app_setup(d):
@@ -157,59 +143,53 @@ def _click_domain(d, emulator_name, target_domain):
         return False
 
 
-def _do_search(d, emulator_name, keyword, clear_chrome):
-    """Mở Google App → click ô search → gõ từ khóa → Enter."""
+def _do_search(d, emulator_name, keyword, clear_app):
+    """Mở Google App → click facade → gõ keyword vào EditText → Enter."""
     from app.automation.google_utils import dismiss_system_permission
     from utils.cb_helper import ADB
 
     try:
         d.app_stop(GOOGLE_APP_PKG)
-        if clear_chrome:
+        if clear_app:
             d.app_clear(GOOGLE_APP_PKG)
-            ADB.run(emulator_name, f"shell pm grant {GOOGLE_APP_PKG} android.permission.ACCESS_FINE_LOCATION")
-            ADB.run(emulator_name, f"shell pm grant {GOOGLE_APP_PKG} android.permission.ACCESS_COARSE_LOCATION")
-            ADB.run(emulator_name, f"shell appops set {GOOGLE_APP_PKG} android:fine_location allow")
-            ADB.run(emulator_name, f"shell appops set {GOOGLE_APP_PKG} android:coarse_location allow")
+            for perm in ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"]:
+                ADB.run(emulator_name, f"shell pm grant {GOOGLE_APP_PKG} android.permission.{perm}")
     except Exception:
         pass
 
-    # Mở Google App đúng launcher activity
-    d.shell(f"monkey -p {GOOGLE_APP_PKG} -c android.intent.category.LAUNCHER 1")
+    # Mở Google App
+    d.app_start(GOOGLE_APP_PKG)
 
-    # Chờ ô search home xuất hiện (tối đa 5s)
-    home_box = _wait(d, RID_HOME_SEARCH, timeout=5)
-    if home_box:
-        home_box.click()
+    # Chờ + click facade search box
+    facade = d.xpath(f'//android.view.View[@resource-id="{RID_HOME_FACADE}"]')
+    if facade.wait(timeout=6):
+        facade.click()
+        print(f"[{emulator_name}] Click facade OK")
     else:
-        # Fallback: tap vùng search bar trên cùng
         w, h = d.window_size()
-        d.click(w // 2, int(h * 0.07))
-    time.sleep(0.5)
+        d.click(w // 2, int(h * 0.22))
+        print(f"[{emulator_name}] Fallback coords")
 
-    # Dismiss popup nếu có trước khi gõ
     dismiss_google_app_setup(d)
     dismiss_system_permission(d, emulator_name)
 
-    # Chờ ô nhập liệu active
-    input_el = _wait(d, RID_G_SEARCH_INPUT, timeout=4)
-    if input_el:
-        input_el.click()
-        time.sleep(0.2)
+    # Chờ EditText search box xuất hiện sau khi click facade
+    searchbox = d(resourceId=RID_HOME_SEARCH)
+    if searchbox.wait(timeout=5):
+        searchbox.clear_text()
 
-    # Gõ từ khóa → Enter
-    d.clear_text()
-    d.send_keys(keyword, clear=False)
+    # Gõ keyword → Enter
+    d.send_keys(keyword, clear=True)
     time.sleep(0.3)
     d.press("enter")
     time.sleep(3)
 
-    # Dismiss popup permission sau khi trang load
     dismiss_google_app_setup(d)
     dismiss_system_permission(d, emulator_name)
 
 
-def run_chrome_search(d, target_domains, emulator_name, status_signal, stay_time=60,
-                      keyword="diet moi", xpath_timeout=20, clear_chrome=True,
+def run_google_search(d, target_domains, emulator_name, status_signal, stay_time=60,
+                      keyword="diet moi", xpath_timeout=20, clear_app=True,
                       stop_check=None):
     if isinstance(target_domains, str):
         target_domains = [target_domains]
@@ -241,7 +221,7 @@ def run_chrome_search(d, target_domains, emulator_name, status_signal, stay_time
             label = f"[{len(done_domains)}/{len(target_domains)}]"
             status_signal.emit(emulator_name, f"{label} Searching...")
 
-            _do_search(d, emulator_name, keyword, clear_chrome=(attempt == 1 and clear_chrome))
+            _do_search(d, emulator_name, keyword, clear_app=(attempt == 1 and clear_app))
             dismiss_location_popup(d, emulator_name)
 
             status_signal.emit(emulator_name, f"{label} Waiting for ads...")
@@ -304,9 +284,7 @@ def run_chrome_search(d, target_domains, emulator_name, status_signal, stay_time
 
                 if found_domain:
                     scroll_count = 0
-                    no_change_count = 0
                     status_signal.emit(emulator_name, f"Clicking: {found_domain}")
-                    # Click NGAY — không sleep trước khi click
                     if _click_domain(d, emulator_name, found_domain):
                         done_domains.add(found_domain)
                         status_signal.emit(emulator_name, f"Loading: {found_domain}...")
@@ -330,8 +308,6 @@ def run_chrome_search(d, target_domains, emulator_name, status_signal, stay_time
                         if [dom for dom in target_domains if dom not in done_domains]:
                             d.press("back")
                             random_sleep(0.8, 1.5)
-                            prev_texts = None
-                            no_change_count = 0
                     continue
 
                 # Domain không thấy → scroll xuống thử lại
