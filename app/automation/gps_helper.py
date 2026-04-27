@@ -112,16 +112,19 @@ def grant_mock_location(serial):
     ADB.run(serial, f"shell pm grant {LEXA_PKG} android.permission.ACCESS_COARSE_LOCATION")
     ADB.run(serial, f"shell pm grant {LEXA_PKG} android.permission.ACCESS_BACKGROUND_LOCATION")
 
-    # 6. Bật GPS provider (location service)
+    # 6. Bật GPS provider, dùng GPS-only (mode 1) để tránh WiFi/Cell location
+    #    override fake GPS — mode 3 (High accuracy) sẽ dùng WiFi/Cell triangulation
+    #    và trả về location thật (VN) dù Lexa đang fake GPS sang Mỹ.
     ADB.run(serial, "shell settings put secure location_providers_allowed +gps")
-    ADB.run(serial, "shell settings put secure location_mode 3")  # 3 = High accuracy
+    ADB.run(serial, "shell settings put secure location_mode 1")  # 1 = GPS only
 
-    # 7. Pre-grant location cho Chrome để khỏi hiện popup geolocation khi search
-    CHROME_PKG = "com.android.chrome"
-    ADB.run(serial, f"shell pm grant {CHROME_PKG} android.permission.ACCESS_FINE_LOCATION")
-    ADB.run(serial, f"shell pm grant {CHROME_PKG} android.permission.ACCESS_COARSE_LOCATION")
-    ADB.run(serial, f"shell appops set {CHROME_PKG} android:fine_location allow")
-    ADB.run(serial, f"shell appops set {CHROME_PKG} android:coarse_location allow")
+    # 7. Pre-grant location cho cả Chrome lẫn Google Search App
+    #    Search chạy trong Google App (googlequicksearchbox), không phải Chrome browser
+    for pkg in ["com.android.chrome", "com.google.android.googlequicksearchbox"]:
+        ADB.run(serial, f"shell pm grant {pkg} android.permission.ACCESS_FINE_LOCATION")
+        ADB.run(serial, f"shell pm grant {pkg} android.permission.ACCESS_COARSE_LOCATION")
+        ADB.run(serial, f"shell appops set {pkg} android:fine_location allow")
+        ADB.run(serial, f"shell appops set {pkg} android:coarse_location allow")
 
     # 8. VERIFY: đọc lại appops & secure settings để chắc chắn Lexa đang là mock provider
     verify = ADB.run(serial, f"shell appops get {LEXA_PKG} android:mock_location")
@@ -374,22 +377,36 @@ def _connect_lexa(serial):
     if not is_lexa_installed(d):
         print(f"[Lexa] App chưa cài trên {serial}")
         return None
-    grant_mock_location(serial)
+    ok = grant_mock_location(serial)
+    if not ok:
+        print(f"[Lexa][{serial}] ❌ grant_mock_location FAIL — ADB không set được mock provider. "
+              f"Vào Settings → Developer Options → Select mock location app → chọn Lexa tay.")
+        # Vẫn tiếp tục thử (một số ROM verify sai nhưng thực tế vẫn work)
     return d
 
 
 def setup_fake_gps_by_ip(serial, proxy_or_ip):
-    """Lookup exit IP của proxy qua ip-api → set Lexa GPS khớp với vị trí Google thấy."""
-    # Query QUA proxy để lấy exit IP thật; fallback về query trực tiếp
-    loc = (get_location_via_proxy(proxy_or_ip) if ":" in (proxy_or_ip or "") else None) \
-          or get_location_by_ip(proxy_or_ip)
-    if not loc or loc.get("lat") is None:
-        print(f"[Lexa] Lookup IP thất bại: {proxy_or_ip}")
-        return False, None
-    d = _connect_lexa(serial)
-    if d is None:
-        return False, loc
-    return set_fake_location(d, loc["lat"], loc["lon"]), loc
+    """
+    Lookup exit IP của proxy qua ip-api → set Lexa GPS khớp với vị trí Google thấy.
+
+    Lưu ý: nếu proxy dùng tun2tap (transparent tunnel), request HTTP trực tiếp
+    trong get_location_via_proxy không đi qua tunnel → fail → fallback random list.
+    Không fallback về host IP vì host của proxy server có thể là datacenter VN
+    dù exit IP thực sự là Mỹ.
+    """
+    loc = None
+    if ":" in (proxy_or_ip or ""):
+        loc = get_location_via_proxy(proxy_or_ip)
+
+    if loc and loc.get("lat") is not None:
+        d = _connect_lexa(serial)
+        if d is None:
+            return False, loc
+        return set_fake_location(d, loc["lat"], loc["lon"]), loc
+
+    # IP lookup fail (thường do tun2tap proxy) → fallback random list do user nhập
+    print(f"[Lexa] IP lookup via proxy fail → fallback random list")
+    return setup_fake_gps_random(serial)
 
 
 def setup_fake_gps_random(serial):

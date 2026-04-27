@@ -245,6 +245,8 @@ class MainApp(QMainWindow):
                 pass
         else:
             self.saveConfig()
+        # Load GPS coords cache ngay khi khởi động (trước khi build UI)
+        self._pushGpsCoordsToHelper()
 
     def saveConfig(self):
         cfg = {
@@ -447,16 +449,21 @@ class MainApp(QMainWindow):
 
         layout.addWidget(r3gGroup)
 
-        # ── Dọn dẹp trình duyệt ──────────────────────────────────────
-        clearGroup = QGroupBox("Xoá dữ liệu Chrome")
+        # ── Dọn dẹp Google App ───────────────────────────────────────
+        clearGroup = QGroupBox("Xoá dữ liệu Google App")
         clearLayout = QFormLayout()
         clearGroup.setLayout(clearLayout)
-        self.clearChromeCb = QCheckBox("Dọn dẹp Chrome trước mỗi lượt chạy (Xóa đăng nhập cũ)")
+        self.clearChromeCb = QCheckBox("Tự động xoá Google App trước mỗi lượt chạy")
         self.clearChromeCb.setChecked(bool(self.clear_chrome))
-        clearLayout.addRow(QLabel("Click Ads:"), self.clearChromeCb)
+        clearLayout.addRow(QLabel("Tự động:"), self.clearChromeCb)
+
+        clearManualBtn = QPushButton("Xoá Google App ngay (thủ công)")
+        clearManualBtn.clicked.connect(self.clearGoogleAppManual)
+        clearLayout.addRow(QLabel("Thủ công:"), clearManualBtn)
+
         clearLayout.addRow(QLabel("⚠ Lưu ý:"), QLabel(
-            "Bật option này sẽ XOÁ luôn quyền vị trí của Chrome → mỗi lượt phải chạy\n"
-            "🌍 Setup Chrome Location lại. Tắt option này để setup chỉ cần làm 1 lần."
+            "Xoá Google App sẽ reset quyền vị trí → cần Setup GPS lại.\n"
+            "Nên tắt tự động, dùng nút thủ công khi cần."
         ))
         layout.addWidget(clearGroup)
 
@@ -948,238 +955,94 @@ class MainApp(QMainWindow):
         text = self.gpsCoordsArea.toPlainText() if hasattr(self, 'gpsCoordsArea') else self.gps_coords_text
         return set_coords_from_text(text)
 
-    def setupChromeLocationSelected(self):
-        """
-        Pre-grant Chrome geolocation cho google.com — chạy 1 lần sau khi clear Chrome.
-        Sau khi setup xong, Chrome lưu vĩnh viễn → các lần sau Lexa đổi tọa độ là
-        Chrome tự pickup, không hỏi popup nữa (miễn là không pm clear lại).
-        """
+    def clearGoogleAppManual(self):
+        """Xoá data Google App thủ công cho các device đang chọn."""
         if not self.selected_devices:
             QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
             return
+        import threading
+        GOOGLE_PKG = "com.google.android.googlequicksearchbox"
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            def do_clear(s=serial):
+                from utils.cb_helper import ADB
+                self.updateDeviceStatus(s, "Đang xoá Google App...")
+                ADB.run(s, f"shell pm clear {GOOGLE_PKG}")
+                ADB.run(s, f"shell pm grant {GOOGLE_PKG} android.permission.ACCESS_FINE_LOCATION")
+                ADB.run(s, f"shell pm grant {GOOGLE_PKG} android.permission.ACCESS_COARSE_LOCATION")
+                ADB.run(s, f"shell appops set {GOOGLE_PKG} android:fine_location allow")
+                ADB.run(s, f"shell appops set {GOOGLE_PKG} android:coarse_location allow")
+                self.updateDeviceStatus(s, "Đã xoá Google App ✓")
+            threading.Thread(target=do_clear, daemon=True).start()
 
-        # Cảnh báo trước nếu user đang bật auto clear Chrome
-        if hasattr(self, 'clearChromeCb') and self.clearChromeCb.isChecked():
-            ret = QMessageBox.question(
-                self, "Cảnh báo",
-                "Bạn đang bật 'Dọn dẹp Chrome trước mỗi lượt chạy'.\n\n"
-                "Mỗi lần dọn dẹp sẽ XOÁ luôn quyền vị trí của Chrome → bạn sẽ phải "
-                "chạy Setup Location lại sau mỗi lượt.\n\n"
-                "Nên TẮT option đó trong tab Cài Đặt để setup chỉ cần chạy 1 lần.\n\n"
-                "Vẫn tiếp tục setup?",
-                QMessageBox.Yes | QMessageBox.No
-            )
-            if ret != QMessageBox.Yes:
-                return
-
+    def setupChromeLocationSelected(self):
+        """Mở Google App, set GPS Lexa, scroll xuống để Google cập nhật vị trí."""
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
         self._pushGpsCoordsToHelper()
         for dev in self.selected_devices:
             serial = dev["serial"]
-            self.updateDeviceStatus(serial, "🌍 Setup Chrome Location...")
+            self.updateDeviceStatus(serial, "🌍 Setup GPS Google...")
             t = threading.Thread(target=self._do_setup_chrome_location,
                                  args=(serial,), daemon=True)
             t.start()
 
     def _do_setup_chrome_location(self, serial):
-        """Worker — pre-grant Chrome geolocation cho 1 phone."""
+        """Mở Google App tìm 'thời tiết', scroll xuống dưới cùng → Google tự cập nhật vị trí từ Lexa."""
         try:
             import uiautomator2 as u2
-            from app.automation.google_utils import dismiss_location_popup
             from app.automation.gps_helper import setup_fake_gps_smart
 
-            CHROME_PKG = "com.android.chrome"
+            GOOGLE_PKG = "com.google.android.googlequicksearchbox"
 
-            # 0. Set fake GPS qua Lexa trước (auto Play/Go) — theo mode global ở Setting
+            # 1. Set fake GPS qua Lexa
             cfg = self.device_config.get(serial, {})
             proxy = cfg.get("proxy", "")
             gps_mode = self._currentGpsMode()
-            # Fallback: mode=ip mà chưa có proxy → tự chuyển sang random list
             if gps_mode == "ip" and not proxy:
                 gps_mode = "random_file"
-                self.updateDeviceStatus(serial, "🎲 Không có proxy → dùng random list")
-            label = "🎲 Set fake GPS random..." if gps_mode == "random_file" else "📍 Lookup IP location..."
-            self.updateDeviceStatus(serial, label)
+            self.updateDeviceStatus(serial, "📍 Set GPS...")
             gps_ok, gps_loc = setup_fake_gps_smart(serial, proxy, gps_mode=gps_mode)
-            if gps_ok and gps_loc:
-                src = "🎲" if gps_mode == "random_file" else "📍"
-                self.updateDeviceStatus(
-                    serial,
-                    f"{src} GPS ✓ {gps_loc.get('city','?')} → setup Chrome..."
-                )
-            else:
-                self.updateDeviceStatus(serial, "⚠ Lexa GPS fail → vẫn tiếp tục Chrome")
+            city = gps_loc.get('city', '?') if gps_ok and gps_loc else 'fail'
+            self.updateDeviceStatus(serial, f"GPS {'✓ ' + city if gps_ok else '✗ fail'} → mở Google...")
 
-            # 1. Tắt overlay block (Lexa + ahapps) để Android không chặn permission popup
-            ADB.run(serial, "shell appops set com.lexa.fakegps SYSTEM_ALERT_WINDOW deny")
-            ADB.run(serial, "shell appops set ahapps.controlthescreenorientation SYSTEM_ALERT_WINDOW deny")
-
-            # 2. Grant Android-level location permission cho Chrome (cần thiết)
-            ADB.run(serial, f"shell pm grant {CHROME_PKG} android.permission.ACCESS_FINE_LOCATION")
-            ADB.run(serial, f"shell pm grant {CHROME_PKG} android.permission.ACCESS_COARSE_LOCATION")
-            ADB.run(serial, f"shell appops set {CHROME_PKG} android:fine_location allow")
-            ADB.run(serial, f"shell appops set {CHROME_PKG} android:coarse_location allow")
-
-            # 3. Bật location service native
-            ADB.run(serial, "shell settings put secure location_mode 3")
+            # 2. Grant location cho Google App qua ADB
+            ADB.run(serial, "shell settings put secure location_mode 1")
             ADB.run(serial, "shell cmd location set-location-enabled true")
+            ADB.run(serial, f"shell pm grant {GOOGLE_PKG} android.permission.ACCESS_FINE_LOCATION")
+            ADB.run(serial, f"shell pm grant {GOOGLE_PKG} android.permission.ACCESS_COARSE_LOCATION")
+            ADB.run(serial, f"shell appops set {GOOGLE_PKG} android:fine_location allow")
+            ADB.run(serial, f"shell appops set {GOOGLE_PKG} android:coarse_location allow")
+            ADB.run(serial, "shell appops set com.lexa.fakegps SYSTEM_ALERT_WINDOW deny")
 
-            # 4. Force-stop Chrome rồi mở lại với URL trigger geolocation
-            ADB.run(serial, f"shell am force-stop {CHROME_PKG}")
-            time.sleep(0.8)
-
-            # URL google search "thoi tiet" → Google Search trigger geolocation request
-            url = "https://www.google.com/search?q=thoi+tiet+gan+day&hl=vi"
-            ADB.run(serial, f'shell am start -a android.intent.action.VIEW '
-                            f'-d "{url}" -n {CHROME_PKG}/com.google.android.apps.chrome.Main')
+            # 3. Mở Google App search "thoi tiet"
+            ADB.run(serial, f"shell am force-stop {GOOGLE_PKG}")
+            time.sleep(0.5)
+            ADB.run(serial, f'shell am start -a android.intent.action.WEB_SEARCH '
+                            f'--es query "thoi tiet" -p {GOOGLE_PKG}')
             time.sleep(5)
 
-            # 5. Connect uiautomator2 và auto-click "Cho phép" trên popup
+            # 4. Scroll xuống dưới cùng → Google tự cập nhật vị trí
             d = u2.connect(serial)
-
-
-            time.sleep(2)
-
-            # 5.5. Scroll xuống bottom của trang Google → click "Cập nhật vị trí"
-            #      → đây là cách trigger popup geolocation chuẩn nhất
-            #      Dùng `adb shell input swipe` thay cho d.swipe() vì shell user có
-            #      INJECT_EVENTS permission, tránh SecurityException khi có overlay.
-            self.updateDeviceStatus(serial, "Scroll -> Cap nhat vi tri...")
-            UPDATE_LOC_TEXTS = ["Cập nhật vị trí", "Update location", "Cập nhật"]
+            self.updateDeviceStatus(serial, "Scroll xuống cập nhật vị trí...")
             try:
                 w, h = d.window_size()
                 x_mid = w // 2
-                y1 = int(h * 0.8)
-                y2 = int(h * 0.2)
-
-                def _shell_swipe():
-                    try:
-                        d.shell(f"input swipe {x_mid} {y1} {x_mid} {y2} 200")
-                    except Exception:
-                        try:
-                            d.swipe(x_mid, y1, x_mid, y2, duration=0.2)
-                        except Exception as _e:
-                            print(f"[{serial}] swipe fallback err: {_e}")
-
-                def _find_update_el():
-                    for txt in UPDATE_LOC_TEXTS:
-                        try:
-                            el = d(textContains=txt)
-                            if el.exists:
-                                return el, txt
-                        except Exception:
-                            pass
-                    return None, None
-
-                # Scroll-until-found: tối đa 12 lần swipe, dừng ngay khi thấy text
-                clicked_update = False
-                for i in range(12):
-                    el, txt = _find_update_el()
-                    if el is not None:
-                        try:
-                            el.click()
-                            clicked_update = True
-                            print(f"[{serial}] Clicked '{txt}' → trigger geolocation popup (sau {i} swipe)")
-                            time.sleep(2)
-                            break
-                        except Exception as e:
-                            print(f"[{serial}] click '{txt}' err: {e}")
-                    _shell_swipe()
-                    time.sleep(0.4)
-
-                # Sau loop: thử lần cuối bằng wait
-                if not clicked_update:
-                    for txt in UPDATE_LOC_TEXTS:
-                        try:
-                            el = d(textContains=txt)
-                            if el.wait(timeout=2):
-                                el.click()
-                                clicked_update = True
-                                print(f"[{serial}] Clicked '{txt}' (final attempt)")
-                                time.sleep(2)
-                                break
-                        except Exception:
-                            pass
-
-                if not clicked_update:
-                    print(f"[{serial}] ⚠ Không thấy 'Cập nhật vị trí' sau khi scroll — có thể trang chưa load xong")
+                y1, y2 = int(h * 0.8), int(h * 0.2)
+                for _ in range(15):
+                    d.shell(f"input swipe {x_mid} {y1} {x_mid} {y2} 200")
+                    time.sleep(0.3)
             except Exception as e:
-                print(f"[{serial}] Scroll/click Cập nhật vị trí err: {e}")
+                print(f"[{serial}] scroll err: {e}")
 
-            # 6. Click popup geolocation — thử 3 lần vì Chrome có thể chậm
-            granted = False
-            for attempt in range(3):
-                # Check dialog overlay-block (báo có overlay khác)
-                blocked = False
-                for txt in ["không thể yêu cầu bạn cấp quyền", "cannot request permission",
-                            "Đóng mọi cửa sổ chú giải"]:
-                    try:
-                        el = d(textContains=txt)
-                        if el.exists:
-                            blocked = True
-                            break
-                    except Exception:
-                        pass
-                if blocked:
-                    self.updateDeviceStatus(serial, "❌ Còn app khác overlay - check log")
-                    print(f"[{serial}] Setup Loc: bị block bởi overlay app khác. "
-                          f"Chạy: adb shell cmd appops query-op SYSTEM_ALERT_WINDOW allow")
-                    return
-
-                # Click "Cho phép" (sẽ click cả Chrome popup lẫn Android system popup)
-                if dismiss_location_popup(d, emulator_name=serial):
-                    granted = True
-                    break
-
-                for txt in ["Cho phép lần này", "Cho phép mỗi khi truy cập trang web",
-                            "Cho phép khi dùng ứng dụng", "Allow this time", "Allow",
-                            "While using the app"]:
-                    try:
-                        el = d(text=txt)
-                        if el.wait(timeout=1.0):
-                            el.click()
-                            granted = True
-                            time.sleep(0.8)
-                    except Exception:
-                        pass
-
-                if granted:
-                    break
-                time.sleep(2)
-
-            time.sleep(1.5)
-
-            # 7. Dismiss "Bạn có muốn xem kết quả gần vị trí của mình hơn?" nếu hiện
-            for txt in ["Có", "Yes", "OK"]:
-                try:
-                    el = d(text=txt)
-                    if el.wait(timeout=1.0):
-                        el.click()
-                        time.sleep(0.5)
-                        break
-                except Exception:
-                    pass
-
-            time.sleep(1.5)
-
-            if granted:
-                self.updateDeviceStatus(serial, "✅ Chrome Location đã setup")
-                print(f"[{serial}] ✅ Chrome geolocation pre-granted cho google.com")
-                # Lưu flag để khi chạy ads không clear Chrome nữa
-                if serial not in self.device_config:
-                    self.device_config[serial] = {}
-                self.device_config[serial]["chrome_location_setup"] = True
-                self.saveConfig()
-            else:
-                self.updateDeviceStatus(serial, "⚠ Setup không thấy popup - có thể đã grant từ trước")
-                print(f"[{serial}] ⚠ Không thấy popup geolocation - có thể đã grant rồi")
-
-            # 8. Force-stop Chrome để lưu Preferences chắc chắn
-            time.sleep(1.0)
-            ADB.run(serial, f"shell am force-stop {CHROME_PKG}")
+            time.sleep(1)
+            ADB.run(serial, f"shell am force-stop {GOOGLE_PKG}")
+            self.updateDeviceStatus(serial, "✅ Setup GPS Google xong")
 
         except Exception as e:
             self.updateDeviceStatus(serial, f"Setup err: {str(e)[:30]}")
-            print(f"[{serial}] Setup Chrome Location err: {e}")
+            print(f"[{serial}] Setup GPS Google err: {e}")
 
     def setDeviceLangSelected(self, lang="en"):
         """Đổi ngôn ngữ điện thoại qua Settings UI (uiautomator2)."""
@@ -1391,11 +1254,8 @@ class MainApp(QMainWindow):
             except:
                 tm_loc = tm_isp = 0
 
-            # Nếu đã setup Chrome Location rồi thì không clear Chrome
             chrome_location_done = cfg.get("chrome_location_setup", False)
             effective_clear_chrome = do_clear_chrome and not chrome_location_done
-            if chrome_location_done and do_clear_chrome:
-                print(f"[{serial}] Chrome Location đã setup → skip clear Chrome")
 
             data_list = []
             item_data = self.tableWidget.item(row, 4) # Col 4
@@ -1435,7 +1295,8 @@ class MainApp(QMainWindow):
                 reset_3g_wait=reset_wait,
                 clear_chrome=effective_clear_chrome,
                 proxy_type=proxy_type,
-                gps_mode=self._currentGpsMode() if (use_tmproxy or do_reset_3g) else "none"
+                gps_mode=self._currentGpsMode() if (use_tmproxy or do_reset_3g) else "none",
+                gps_coords_text=self.gpsCoordsArea.toPlainText() if hasattr(self, 'gpsCoordsArea') else self.gps_coords_text
             )
             worker.moveToThread(thread)
             self.active_threads[serial] = (thread, worker)

@@ -2,7 +2,7 @@ import time
 from collections import defaultdict
 import uiautomator2 as u2
 from PyQt5.QtCore import pyqtSignal, QObject
-from utils.cb_helper import RealPhone
+from utils.cb_helper import RealPhone, ADB
 from app.automation.chrome_search import run_chrome_search
 from app.automation import tun2tap_helper
 from utils.api_helper import TMProxy
@@ -18,7 +18,7 @@ class Worker(QObject):
                  use_tmproxy=False, tmproxy_key="", data_list=None,
                  repeat_count=1, tm_location=0, tm_isp=0,
                  reset_3g=False, reset_3g_wait=8, mode="search", clear_chrome=True,
-                 proxy_type="http", gps_mode="none"):
+                 proxy_type="http", gps_mode="none", gps_coords_text=""):
         super().__init__()
         self.serial = serial
         self.proxy = proxy
@@ -36,6 +36,7 @@ class Worker(QObject):
         self.mode = mode
         self.clear_chrome = clear_chrome
         self.gps_mode = gps_mode
+        self.gps_coords_text = gps_coords_text
         self._is_running = True
 
     def stop(self):
@@ -45,7 +46,9 @@ class Worker(QObject):
         self.status_update.emit(self.serial, status)
 
     def _set_gps(self, label, proxy):
-        from app.automation.gps_helper import setup_fake_gps_smart
+        from app.automation.gps_helper import setup_fake_gps_smart, set_coords_from_text
+        if self.gps_coords_text:
+            set_coords_from_text(self.gps_coords_text)
         mode = "random_file" if (self.gps_mode == "ip" and not proxy) else self.gps_mode
         self._emit(f"{label} GPS {'random' if mode == 'random_file' else 'lookup'}...")
         try:
@@ -68,6 +71,10 @@ class Worker(QObject):
 
             print(f"[{self.serial}] Connected: {info.get('productName','?')}")
             self._emit("Connected")
+
+            # Khoá màn hình ngang — tránh device xoay giữa chừng làm UI automation sai toạ độ
+            ADB.run(self.serial, "shell settings put system accelerometer_rotation 0")
+            ADB.run(self.serial, "shell settings put system user_rotation 0")
 
             if not self.data_list:
                 self._emit("No Data to Run")
@@ -117,13 +124,20 @@ class Worker(QObject):
                     if self.gps_mode != "none":
                         self._set_gps(progress_rep, None)
 
-                try:
-                    d.app_stop("com.google.android.googlequicksearchbox")
-                    d.app_clear("com.google.android.googlequicksearchbox")
-                except Exception as e:
-                    print(f"[{self.serial}] Reset Google err: {e}")
-                self._emit(f"{progress_rep} Resetting Google...")
-                random_sleep(1, 2)
+                if self.clear_chrome:
+                    try:
+                        GOOGLE_PKG = "com.google.android.googlequicksearchbox"
+                        d.app_stop(GOOGLE_PKG)
+                        d.app_clear(GOOGLE_PKG)
+                        # Re-grant location ngay sau clear để không mất GPS permission
+                        ADB.run(self.serial, f"shell pm grant {GOOGLE_PKG} android.permission.ACCESS_FINE_LOCATION")
+                        ADB.run(self.serial, f"shell pm grant {GOOGLE_PKG} android.permission.ACCESS_COARSE_LOCATION")
+                        ADB.run(self.serial, f"shell appops set {GOOGLE_PKG} android:fine_location allow")
+                        ADB.run(self.serial, f"shell appops set {GOOGLE_PKG} android:coarse_location allow")
+                    except Exception as e:
+                        print(f"[{self.serial}] Reset Google err: {e}")
+                    self._emit(f"{progress_rep} Resetting Google...")
+                    random_sleep(1, 2)
 
                 keyword_groups = defaultdict(list)
                 for item in working_data:

@@ -158,48 +158,34 @@ def _click_domain(d, emulator_name, target_domain):
 
 
 def _do_search(d, emulator_name, keyword, clear_chrome):
-    """Stop Google → fire intent → dismiss popup → verify kết quả."""
+    """Mở Google App → click ô search → gõ từ khóa → Enter."""
     from app.automation.google_utils import dismiss_system_permission
+    from utils.cb_helper import ADB
 
     try:
         d.app_stop(GOOGLE_APP_PKG)
         if clear_chrome:
             d.app_clear(GOOGLE_APP_PKG)
+            ADB.run(emulator_name, f"shell pm grant {GOOGLE_APP_PKG} android.permission.ACCESS_FINE_LOCATION")
+            ADB.run(emulator_name, f"shell pm grant {GOOGLE_APP_PKG} android.permission.ACCESS_COARSE_LOCATION")
+            ADB.run(emulator_name, f"shell appops set {GOOGLE_APP_PKG} android:fine_location allow")
+            ADB.run(emulator_name, f"shell appops set {GOOGLE_APP_PKG} android:coarse_location allow")
     except Exception:
         pass
-    time.sleep(0.4)
 
-    safe_kw = keyword.replace('"', '\\"')
-    d.shell(
-        f'am start -a android.intent.action.WEB_SEARCH '
-        f'--es query "{safe_kw}" '
-        f'-p {GOOGLE_APP_PKG}'
-    )
+    # Mở Google App về màn hình chính
+    d.shell(f"am start -p {GOOGLE_APP_PKG} -c android.intent.category.LAUNCHER "
+            f"-a android.intent.action.MAIN")
+    time.sleep(3)
 
-    # Đợi ~4s cho popup system permission xuất hiện
-    time.sleep(4.0)
-
-    # Dismiss popup liên tục trong 3s
+    # Dismiss popup setup/permission nếu có
     deadline = time.time() + 3
     while time.time() < deadline:
         dismiss_google_app_setup(d)
-        if dismiss_system_permission(d, emulator_name):
-            print(f"[{emulator_name}] Popup dismissed → doi ads render...")
-            # Đợi ads render sau khi popup biến mất
-            time.sleep(2.0)
-            break
+        dismiss_system_permission(d, emulator_name)
         time.sleep(0.3)
 
-    # Chờ trang kết quả xuất hiện (tối đa 5s)
-    for _ in range(10):
-        try:
-            if d(resourceId=RID_RESULT_SEARCH).exists or d(resourceId=RID_WEBVIEW).exists:
-                return
-        except Exception:
-            pass
-        time.sleep(0.5)
-
-    print(f"[{emulator_name}] intent that bai → fallback UI search")
+    # Tìm ô search và click
     search_box = None
     for rid in SEARCH_BOX_RIDS:
         try:
@@ -221,39 +207,31 @@ def _do_search(d, emulator_name, keyword, clear_chrome):
             if search_box:
                 break
     if not search_box:
-        try:
-            el = d(className="android.widget.EditText")
-            if el.exists:
-                search_box = el
-        except Exception:
-            pass
-
-    if search_box:
-        try:
-            search_box.click()
-        except Exception:
-            pass
-    else:
+        # Fallback: tap vào vùng search bar trên cùng
         w, h = d.window_size()
         d.click(w // 2, int(h * 0.07))
+    else:
+        search_box.click()
     time.sleep(0.5)
 
+    # Chờ ô nhập liệu xuất hiện
     input_el = _wait(d, RID_G_SEARCH_INPUT, timeout=4)
     if input_el:
-        try:
-            input_el.click()
-        except Exception:
-            pass
+        input_el.click()
         time.sleep(0.3)
 
-    try:
-        d.clear_text()
-    except Exception:
-        pass
+    # Gõ từ khóa và Enter
+    d.clear_text()
     d.send_keys(keyword, clear=False)
     time.sleep(0.4)
     d.press("enter")
     time.sleep(3)
+
+    # Dismiss popup permission sau khi trang load
+    deadline = time.time() + 3
+    while time.time() < deadline:
+        dismiss_system_permission(d, emulator_name)
+        time.sleep(0.3)
 
 
 def run_chrome_search(d, target_domains, emulator_name, status_signal, stay_time=60,
