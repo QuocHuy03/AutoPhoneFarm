@@ -1434,7 +1434,8 @@ class MainApp(QMainWindow):
                 reset_3g=do_reset_3g,
                 reset_3g_wait=reset_wait,
                 clear_chrome=effective_clear_chrome,
-                proxy_type=proxy_type
+                proxy_type=proxy_type,
+                gps_mode=self._currentGpsMode() if (use_tmproxy or do_reset_3g) else "none"
             )
             worker.moveToThread(thread)
             self.active_threads[serial] = (thread, worker)

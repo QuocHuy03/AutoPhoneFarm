@@ -17,6 +17,7 @@ import random
 import time
 import uiautomator2 as u2
 from utils.cb_helper import ADB
+from utils.ip_location import get_location_via_proxy, get_location_by_ip
 
 LEXA_PKG = "com.lexa.fakegps"
 LEXA_ACTIVITY = ".ui.Main"  # Activity đúng (không phải .MainActivity)
@@ -363,71 +364,50 @@ def set_fake_location(d, lat, lon):
     return True
 
 
-def setup_fake_gps_by_ip(serial, proxy_or_ip):
-    """
-    Full flow:
-    1. Lookup IP → lat/lng qua ip-api.com
-    2. Mở Lexa, set fake GPS đến lat/lng đó
-    Trả về (success: bool, location_dict or None)
-    """
-    from utils.ip_location import get_location_by_ip
-
-    loc = get_location_by_ip(proxy_or_ip)
-    if not loc or loc.get("lat") is None:
-        print(f"[Lexa] Lookup IP {proxy_or_ip} thất bại")
-        return False, None
-
+def _connect_lexa(serial):
+    """Connect u2 + kiểm tra Lexa cài + grant mock location. Trả về d hoặc None."""
     try:
         d = u2.connect(serial)
     except Exception as e:
         print(f"[Lexa] u2 connect err: {e}")
-        return False, loc
-
+        return None
     if not is_lexa_installed(d):
         print(f"[Lexa] App chưa cài trên {serial}")
-        return False, loc
-
-    # Cấp quyền mock location (idempotent, gọi lại không sao)
+        return None
     grant_mock_location(serial)
+    return d
 
-    ok = set_fake_location(d, loc["lat"], loc["lon"])
-    return ok, loc
+
+def setup_fake_gps_by_ip(serial, proxy_or_ip):
+    """Lookup exit IP của proxy qua ip-api → set Lexa GPS khớp với vị trí Google thấy."""
+    # Query QUA proxy để lấy exit IP thật; fallback về query trực tiếp
+    loc = (get_location_via_proxy(proxy_or_ip) if ":" in (proxy_or_ip or "") else None) \
+          or get_location_by_ip(proxy_or_ip)
+    if not loc or loc.get("lat") is None:
+        print(f"[Lexa] Lookup IP thất bại: {proxy_or_ip}")
+        return False, None
+    d = _connect_lexa(serial)
+    if d is None:
+        return False, loc
+    return set_fake_location(d, loc["lat"], loc["lon"]), loc
 
 
 def setup_fake_gps_random(serial):
-    """
-    Set fake GPS bằng toạ độ random từ list cấu hình ở Setting tab.
-    Trả về (success: bool, info: dict|None) — info có lat/lon/source.
-    """
+    """Set Lexa GPS bằng toạ độ random từ list cấu hình ở Setting tab."""
     coord = pick_random_coord()
     if not coord:
-        print(f"[Lexa] Danh sách toạ độ random trống — nhập ở tab Cài Đặt")
+        print("[Lexa] Danh sách toạ độ random trống — nhập ở tab Cài Đặt")
         return False, None
     lat, lon = coord
-
-    try:
-        d = u2.connect(serial)
-    except Exception as e:
-        print(f"[Lexa] u2 connect err: {e}")
-        return False, {"lat": lat, "lon": lon, "source": "random"}
-
-    if not is_lexa_installed(d):
-        print(f"[Lexa] App chưa cài trên {serial}")
-        return False, {"lat": lat, "lon": lon, "source": "random"}
-
-    grant_mock_location(serial)
-    ok = set_fake_location(d, lat, lon)
-    return ok, {"lat": lat, "lon": lon, "source": "random",
-                "city": "random", "country": f"{lat:.4f},{lon:.4f}"}
+    d = _connect_lexa(serial)
+    info = {"lat": lat, "lon": lon, "city": "random", "country": f"{lat:.4f},{lon:.4f}"}
+    if d is None:
+        return False, info
+    return set_fake_location(d, lat, lon), info
 
 
 def setup_fake_gps_smart(serial, proxy_or_ip, gps_mode="ip"):
-    """
-    Wrapper chính: chọn flow GPS theo mode của từng phone.
-      - 'ip'         : lookup IP của proxy → set GPS theo vị trí thật của IP
-      - 'random_file': random 1 toạ độ từ list nhập ở Setting tab
-    Trả về (success, info_dict).
-    """
+    """Chọn flow GPS: 'ip' → lookup exit IP proxy, 'random_file' → random từ list."""
     if gps_mode == "random_file":
         return setup_fake_gps_random(serial)
     return setup_fake_gps_by_ip(serial, proxy_or_ip)
