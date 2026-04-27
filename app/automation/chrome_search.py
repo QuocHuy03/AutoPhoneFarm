@@ -173,65 +173,39 @@ def _do_search(d, emulator_name, keyword, clear_chrome):
     except Exception:
         pass
 
-    # Mở Google App về màn hình chính
-    d.shell(f"am start -p {GOOGLE_APP_PKG} -c android.intent.category.LAUNCHER "
-            f"-a android.intent.action.MAIN")
-    time.sleep(3)
+    # Mở Google App đúng launcher activity
+    d.shell(f"monkey -p {GOOGLE_APP_PKG} -c android.intent.category.LAUNCHER 1")
 
-    # Dismiss popup setup/permission nếu có
-    deadline = time.time() + 3
-    while time.time() < deadline:
-        dismiss_google_app_setup(d)
-        dismiss_system_permission(d, emulator_name)
-        time.sleep(0.3)
-
-    # Tìm ô search và click
-    search_box = None
-    for rid in SEARCH_BOX_RIDS:
-        try:
-            el = d(resourceId=rid)
-            if el.exists:
-                search_box = el
-                break
-        except Exception:
-            pass
-    if not search_box:
-        for hint in SEARCH_BOX_HINTS:
-            for el in [d(textContains=hint), d(descriptionContains=hint)]:
-                try:
-                    if el.exists:
-                        search_box = el
-                        break
-                except Exception:
-                    pass
-            if search_box:
-                break
-    if not search_box:
-        # Fallback: tap vào vùng search bar trên cùng
+    # Chờ ô search home xuất hiện (tối đa 5s)
+    home_box = _wait(d, RID_HOME_SEARCH, timeout=5)
+    if home_box:
+        home_box.click()
+    else:
+        # Fallback: tap vùng search bar trên cùng
         w, h = d.window_size()
         d.click(w // 2, int(h * 0.07))
-    else:
-        search_box.click()
     time.sleep(0.5)
 
-    # Chờ ô nhập liệu xuất hiện
+    # Dismiss popup nếu có trước khi gõ
+    dismiss_google_app_setup(d)
+    dismiss_system_permission(d, emulator_name)
+
+    # Chờ ô nhập liệu active
     input_el = _wait(d, RID_G_SEARCH_INPUT, timeout=4)
     if input_el:
         input_el.click()
-        time.sleep(0.3)
+        time.sleep(0.2)
 
-    # Gõ từ khóa và Enter
+    # Gõ từ khóa → Enter
     d.clear_text()
     d.send_keys(keyword, clear=False)
-    time.sleep(0.4)
+    time.sleep(0.3)
     d.press("enter")
     time.sleep(3)
 
     # Dismiss popup permission sau khi trang load
-    deadline = time.time() + 3
-    while time.time() < deadline:
-        dismiss_system_permission(d, emulator_name)
-        time.sleep(0.3)
+    dismiss_google_app_setup(d)
+    dismiss_system_permission(d, emulator_name)
 
 
 def run_chrome_search(d, target_domains, emulator_name, status_signal, stay_time=60,

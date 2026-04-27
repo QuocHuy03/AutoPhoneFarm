@@ -955,6 +955,25 @@ class MainApp(QMainWindow):
         text = self.gpsCoordsArea.toPlainText() if hasattr(self, 'gpsCoordsArea') else self.gps_coords_text
         return set_coords_from_text(text)
 
+    def lockRotationSelected(self):
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            ADB.run(serial, "shell settings put system accelerometer_rotation 0")
+            ADB.run(serial, "shell settings put system user_rotation 0")
+            self.updateDeviceStatus(serial, "🔒 Đã khoá xoay màn hình")
+
+    def unlockRotationSelected(self):
+        if not self.selected_devices:
+            QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
+            return
+        for dev in self.selected_devices:
+            serial = dev["serial"]
+            ADB.run(serial, "shell settings put system accelerometer_rotation 1")
+            self.updateDeviceStatus(serial, "🔓 Đã mở khoá xoay màn hình")
+
     def clearGoogleAppManual(self):
         """Xoá data Google App thủ công cho các device đang chọn."""
         if not self.selected_devices:
@@ -989,60 +1008,34 @@ class MainApp(QMainWindow):
             t.start()
 
     def _do_setup_chrome_location(self, serial):
-        """Mở Google App tìm 'thời tiết', scroll xuống dưới cùng → Google tự cập nhật vị trí từ Lexa."""
         try:
-            import uiautomator2 as u2
             from app.automation.gps_helper import setup_fake_gps_smart
-
             GOOGLE_PKG = "com.google.android.googlequicksearchbox"
 
-            # 1. Set fake GPS qua Lexa
             cfg = self.device_config.get(serial, {})
             proxy = cfg.get("proxy", "")
             gps_mode = self._currentGpsMode()
             if gps_mode == "ip" and not proxy:
                 gps_mode = "random_file"
+
             self.updateDeviceStatus(serial, "📍 Set GPS...")
             gps_ok, gps_loc = setup_fake_gps_smart(serial, proxy, gps_mode=gps_mode)
             city = gps_loc.get('city', '?') if gps_ok and gps_loc else 'fail'
-            self.updateDeviceStatus(serial, f"GPS {'✓ ' + city if gps_ok else '✗ fail'} → mở Google...")
 
-            # 2. Grant location cho Google App qua ADB
             ADB.run(serial, "shell settings put secure location_mode 1")
             ADB.run(serial, "shell cmd location set-location-enabled true")
-            ADB.run(serial, f"shell pm grant {GOOGLE_PKG} android.permission.ACCESS_FINE_LOCATION")
-            ADB.run(serial, f"shell pm grant {GOOGLE_PKG} android.permission.ACCESS_COARSE_LOCATION")
-            ADB.run(serial, f"shell appops set {GOOGLE_PKG} android:fine_location allow")
-            ADB.run(serial, f"shell appops set {GOOGLE_PKG} android:coarse_location allow")
+            for pkg in [GOOGLE_PKG, "com.android.chrome"]:
+                ADB.run(serial, f"shell pm grant {pkg} android.permission.ACCESS_FINE_LOCATION")
+                ADB.run(serial, f"shell pm grant {pkg} android.permission.ACCESS_COARSE_LOCATION")
+                ADB.run(serial, f"shell appops set {pkg} android:fine_location allow")
+                ADB.run(serial, f"shell appops set {pkg} android:coarse_location allow")
             ADB.run(serial, "shell appops set com.lexa.fakegps SYSTEM_ALERT_WINDOW deny")
 
-            # 3. Mở Google App search "thoi tiet"
-            ADB.run(serial, f"shell am force-stop {GOOGLE_PKG}")
-            time.sleep(0.5)
-            ADB.run(serial, f'shell am start -a android.intent.action.WEB_SEARCH '
-                            f'--es query "thoi tiet" -p {GOOGLE_PKG}')
-            time.sleep(5)
-
-            # 4. Scroll xuống dưới cùng → Google tự cập nhật vị trí
-            d = u2.connect(serial)
-            self.updateDeviceStatus(serial, "Scroll xuống cập nhật vị trí...")
-            try:
-                w, h = d.window_size()
-                x_mid = w // 2
-                y1, y2 = int(h * 0.8), int(h * 0.2)
-                for _ in range(15):
-                    d.shell(f"input swipe {x_mid} {y1} {x_mid} {y2} 200")
-                    time.sleep(0.3)
-            except Exception as e:
-                print(f"[{serial}] scroll err: {e}")
-
-            time.sleep(1)
-            ADB.run(serial, f"shell am force-stop {GOOGLE_PKG}")
-            self.updateDeviceStatus(serial, "✅ Setup GPS Google xong")
+            self.updateDeviceStatus(serial, f"✅ GPS {'✓ ' + city if gps_ok else '✗ fail'}")
 
         except Exception as e:
             self.updateDeviceStatus(serial, f"Setup err: {str(e)[:30]}")
-            print(f"[{serial}] Setup GPS Google err: {e}")
+            print(f"[{serial}] Setup GPS err: {e}")
 
     def setDeviceLangSelected(self, lang="en"):
         """Đổi ngôn ngữ điện thoại qua Settings UI (uiautomator2)."""
@@ -1402,19 +1395,31 @@ class ButtonPanel(QWidget):
         grid.addWidget(self.setLangViBtn, 2, 0, 1, 2)
         grid.addWidget(self.setLangEnBtn, 2, 2, 1, 2)
 
-        # ── Row 3 ─ Setup Chrome geolocation (chạy 1 lần / sau khi clear) ─
-        self.setupChromeLocBtn = QPushButton("🌍 Setup Chrome Location (chạy 1 lần)")
+        # ── Row 3 ─ Setup GPS ─────────────────────────────────────────────
+        self.setupChromeLocBtn = QPushButton("🌍 Setup GPS Google (chạy 1 lần)")
         self.setupChromeLocBtn.setStyleSheet(
             "background-color: #f9e2af; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
         )
         grid.addWidget(self.setupChromeLocBtn, 3, 0, 1, 4)
 
-        # ── Row 4 ─────────────────────────────────────────────────
+        # ── Row 4 ─ Lock / Unlock rotation ───────────────────────────────
+        self.lockRotationBtn = QPushButton("🔒 Khoá xoay màn hình")
+        self.lockRotationBtn.setStyleSheet(
+            "background-color: #89b4fa; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
+        )
+        self.unlockRotationBtn = QPushButton("🔓 Mở khoá xoay")
+        self.unlockRotationBtn.setStyleSheet(
+            "background-color: #a6adc8; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
+        )
+        grid.addWidget(self.lockRotationBtn, 4, 0, 1, 2)
+        grid.addWidget(self.unlockRotationBtn, 4, 2, 1, 2)
+
+        # ── Row 5 ─────────────────────────────────────────────────
         self.resetNormalBtn = QPushButton("⟲ Reset device")
         self.resetNormalBtn.setStyleSheet(
             "background-color: #94e2d5; color: #11111b; font-weight: bold; font-size: 13px; border-radius: 4px; padding: 8px;"
         )
-        grid.addWidget(self.resetNormalBtn, 4, 0, 1, 4)
+        grid.addWidget(self.resetNormalBtn, 5, 0, 1, 4)
 
         for col in range(4):
             grid.setColumnStretch(col, 1)
@@ -1452,6 +1457,8 @@ class ButtonPanel(QWidget):
         self.rebootBtn.clicked.connect(self.main_app.rebootSelected)
         self.resetNormalBtn.clicked.connect(self.main_app.resetToNormalSelected)
         self.setupChromeLocBtn.clicked.connect(self.main_app.setupChromeLocationSelected)
+        self.lockRotationBtn.clicked.connect(self.main_app.lockRotationSelected)
+        self.unlockRotationBtn.clicked.connect(self.main_app.unlockRotationSelected)
         self.setLangViBtn.clicked.connect(lambda: self.main_app.setDeviceLangSelected("vi"))
         self.setLangEnBtn.clicked.connect(lambda: self.main_app.setDeviceLangSelected("en"))
         
