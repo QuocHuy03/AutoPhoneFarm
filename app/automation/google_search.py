@@ -157,8 +157,8 @@ def _do_search(d, emulator_name, keyword, clear_app):
     except Exception:
         pass
 
-    # Mở Google App
-    d.app_start(GOOGLE_APP_PKG)
+    # Mở Google App về đúng home screen (không restore state cũ)
+    ADB.run(emulator_name, f"shell am start -n {GOOGLE_APP_PKG}/.SearchActivity")
 
     # Chờ + click facade search box
     facade = d.xpath(f'//android.view.View[@resource-id="{RID_HOME_FACADE}"]')
