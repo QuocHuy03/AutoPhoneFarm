@@ -1,6 +1,6 @@
 {
     "stay_time": "10",
-    "data_list": "diệt mối|dietcontrungsaonam.com",
+    "data_list": "shop áo|160store.com\nshop áo|coupletx.com",
     "xpath_timeout": "20",
     "repeat_count": "5",
     "use_tmproxy": false,
@@ -14,7 +14,7 @@
             "tm_key": "f7addae117d028706b02bcea5e3e669a",
             "tm_loc": "9",
             "tm_isp": "1",
-            "data": "",
+            "data": "shop áo|160store.com\nshop áo|coupletx.com",
             "proxy": "",
             "gmail": "hoofqthais@gmail.com|h3BPmhRMYUj|onm7ito2fhel3sfhzdvpjxphrtieqkgr"
         },

@@ -143,24 +143,21 @@ def _click_domain(d, emulator_name, target_domain):
         return False
 
 
-def _do_search(d, emulator_name, keyword, clear_app):
-    """Mở Google App → click facade → gõ keyword vào EditText → Enter."""
+def _do_search(d, emulator_name, keyword):
+    """Mở Google App về home → click facade → gõ keyword → Enter."""
     from app.automation.google_utils import dismiss_system_permission
     from utils.cb_helper import ADB
 
     try:
         d.app_stop(GOOGLE_APP_PKG)
-        if clear_app:
-            d.app_clear(GOOGLE_APP_PKG)
-            for perm in ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"]:
-                ADB.run(emulator_name, f"shell pm grant {GOOGLE_APP_PKG} android.permission.{perm}")
+        d.app_clear(GOOGLE_APP_PKG)
+        for perm in ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"]:
+            ADB.run(emulator_name, f"shell pm grant {GOOGLE_APP_PKG} android.permission.{perm}")
     except Exception:
         pass
 
-    # Mở Google App về đúng home screen (không restore state cũ)
-    ADB.run(emulator_name, f"shell am start -n {GOOGLE_APP_PKG}/.SearchActivity")
+    d.app_start(GOOGLE_APP_PKG)
 
-    # Chờ + click facade search box
     facade = d.xpath(f'//android.view.View[@resource-id="{RID_HOME_FACADE}"]')
     if facade.wait(timeout=6):
         facade.click()
@@ -173,13 +170,8 @@ def _do_search(d, emulator_name, keyword, clear_app):
     dismiss_google_app_setup(d)
     dismiss_system_permission(d, emulator_name)
 
-    # Chờ EditText search box xuất hiện sau khi click facade
-    searchbox = d(resourceId=RID_HOME_SEARCH)
-    if searchbox.wait(timeout=5):
-        searchbox.clear_text()
-
-    # Gõ keyword → Enter
-    d.send_keys(keyword, clear=True)
+    d(resourceId=RID_HOME_SEARCH).wait(timeout=5)
+    d.send_keys(keyword, clear=False)
     time.sleep(0.3)
     d.press("enter")
     time.sleep(3)
@@ -189,7 +181,7 @@ def _do_search(d, emulator_name, keyword, clear_app):
 
 
 def run_google_search(d, target_domains, emulator_name, status_signal, stay_time=60,
-                      keyword="diet moi", xpath_timeout=20, clear_app=True,
+                      keyword="diet moi", xpath_timeout=20,
                       stop_check=None):
     if isinstance(target_domains, str):
         target_domains = [target_domains]
@@ -221,7 +213,7 @@ def run_google_search(d, target_domains, emulator_name, status_signal, stay_time
             label = f"[{len(done_domains)}/{len(target_domains)}]"
             status_signal.emit(emulator_name, f"{label} Searching...")
 
-            _do_search(d, emulator_name, keyword, clear_app=(attempt == 1 and clear_app))
+            _do_search(d, emulator_name, keyword)
             dismiss_location_popup(d, emulator_name)
 
             status_signal.emit(emulator_name, f"{label} Waiting for ads...")
@@ -239,27 +231,6 @@ def run_google_search(d, target_domains, emulator_name, status_signal, stay_time
             if not has_ads_found:
                 status_signal.emit(emulator_name, f"No ads ({attempt}/{max_retries}) → Retry...")
                 random_sleep(1.5, 2.5)
-                continue
-
-            # Poll cho đến khi tìm thấy domain trong ads (tối đa 10s)
-            remaining_now = [dom for dom in target_domains if dom not in done_domains]
-            status_signal.emit(emulator_name, "Waiting domain in ads...")
-            domain_ready = False
-            for _ in range(20):
-                if stop_check and stop_check():
-                    return
-                dismiss_system_permission(d, emulator_name)
-                for dom in remaining_now:
-                    if _get_domain_coords(d, dom) is not None:
-                        domain_ready = True
-                        break
-                if domain_ready:
-                    break
-                time.sleep(0.5)
-
-            if not domain_ready:
-                status_signal.emit(emulator_name, f"Domain not found ({attempt}/{max_retries}) → Retry...")
-                random_sleep(1.0, 2.0)
                 continue
 
             scroll_count = 0

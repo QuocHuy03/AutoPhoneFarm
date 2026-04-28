@@ -1264,13 +1264,13 @@ class MainApp(QMainWindow):
         if not self.selected_devices:
             QMessageBox.warning(self, "Lỗi", "Chưa chọn thiết bị nào.")
             return
-        for i, dev in enumerate(self.selected_devices):
+        all_data = "\n".join(l.strip() for l in lines if l.strip())
+        for dev in self.selected_devices:
             row = next((r for r in range(self.tableWidget.rowCount())
                         if self.tableWidget.item(r, 1) and
                         self.tableWidget.item(r, 1).text() == dev["serial"]), None)
             if row is not None:
-                pair = lines[i % len(lines)].strip()
-                item = QTableWidgetItem(pair)
+                item = QTableWidgetItem(all_data)
                 item.setTextAlignment(Qt.AlignCenter)
                 self.tableWidget.setItem(row, 4, item) # Dữ liệu is Col 4
                 
@@ -1324,14 +1324,13 @@ class MainApp(QMainWindow):
             chrome_location_done = cfg.get("chrome_location_setup", False)
             effective_clear_chrome = do_clear_chrome and not chrome_location_done
 
-            data_list = []
-            item_data = self.tableWidget.item(row, 4) # Col 4
-            table_data = item_data.text().strip() if item_data else ""
-            if table_data:
+            global_data = self.dataInputArea.toPlainText().strip()
+            if global_data:
+                data_list = [x.strip() for x in global_data.split("\n") if x.strip()]
+            else:
+                item_data = self.tableWidget.item(row, 4)
+                table_data = item_data.text().strip() if item_data else ""
                 data_list = [x.strip() for x in table_data.split("\n") if x.strip()]
-            if not data_list:
-                global_data = self.dataInputArea.toPlainText().strip().split("\n")
-                data_list = [x.strip() for x in global_data if x.strip()]
 
             if not data_list:
                 self.updateDeviceStatus(serial, "Thiếu dữ liệu")

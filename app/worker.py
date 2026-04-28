@@ -1,5 +1,4 @@
 import time
-from collections import defaultdict
 import uiautomator2 as u2
 from PyQt5.QtCore import pyqtSignal, QObject
 from utils.cb_helper import RealPhone, ADB
@@ -139,28 +138,25 @@ class Worker(QObject):
                     self._emit(f"{progress_rep} Resetting Google...")
                     random_sleep(1, 2)
 
-                keyword_groups = defaultdict(list)
-                for item in working_data:
-                    if "|" in item:
-                        kw, domain = item.split("|", 1)
-                        keyword_groups[kw.strip()].append(domain.strip())
-                    else:
-                        keyword_groups["diệt mối"].append(item.strip())
-
-                kw_list = list(keyword_groups.items())
-                for index, (keyword, domains) in enumerate(kw_list):
+                for index, item in enumerate(working_data):
                     if not self._is_running:
                         break
-                    progress = f"[Vòng {rep+1}][{index+1}/{len(kw_list)}]"
+                    if "|" in item:
+                        kw, domain = item.split("|", 1)
+                        keyword, domain = kw.strip(), domain.strip()
+                    else:
+                        keyword, domain = "diệt mối", item.strip()
+                    if not domain:
+                        continue
+                    progress = f"[Vòng {rep+1}][{index+1}/{len(working_data)}]"
                     if index > 0:
                         inter_task_delay(serial=self.serial)
-                    self._emit(f"{progress} '{keyword}' ({len(domains)} domains)")
+                    self._emit(f"{progress} '{keyword}' → {domain}")
                     try:
                         run_google_search(
-                            d, domains, self.serial,
+                            d, [domain], self.serial,
                             self.status_update, self.stay_time,
                             keyword, self.xpath_timeout,
-                            clear_app=self.clear_chrome,
                             stop_check=lambda: not self._is_running
                         )
                     except Exception as task_error:
