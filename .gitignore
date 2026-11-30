@@ -1,1 +1,6 @@
 apk/*.xapk
+build/
+dist/
+main.spec
+*.pyc
+__pycache__/

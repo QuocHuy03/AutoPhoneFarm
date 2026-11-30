@@ -1,20 +1,22 @@
 {
     "stay_time": "10",
-    "data_list": "shop áo|160store.com\nshop áo|coupletx.com",
+    "data_list": "diệt mối|contrungxuquang.com",
     "xpath_timeout": "20",
     "repeat_count": "5",
     "use_tmproxy": false,
     "reset_3g": false,
     "reset_3g_wait": "8",
     "clear_chrome": false,
+    "clear_google_after": false,
     "gps_use_random": false,
+    "gps_auto": false,
     "gps_coords_text": "21.0285,105.8542\n10.7769,106.7009\n16.0544,108.2022",
     "device_config": {
         "RF8XC0GJ8GN": {
             "tm_key": "f7addae117d028706b02bcea5e3e669a",
             "tm_loc": "9",
             "tm_isp": "1",
-            "data": "shop áo|160store.com\nshop áo|coupletx.com",
+            "data": "diệt mối|contrungxuquang.com",
             "proxy": "",
             "gmail": "hoofqthais@gmail.com|h3BPmhRMYUj|onm7ito2fhel3sfhzdvpjxphrtieqkgr"
         },

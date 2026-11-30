@@ -222,7 +222,9 @@ class MainApp(QMainWindow):
         self.reset_3g = False
         self.reset_3g_wait = "8"
         self.clear_chrome = True
+        self.clear_google_after = False
         self.gps_use_random = False
+        self.gps_auto = False
         self.gps_coords_text = "21.0285,105.8542\n10.7769,106.7009\n16.0544,108.2022"
         self.device_config = {}
 
@@ -238,7 +240,9 @@ class MainApp(QMainWindow):
                 self.reset_3g = cfg.get("reset_3g", False)
                 self.reset_3g_wait = cfg.get("reset_3g_wait", "8")
                 self.clear_chrome = cfg.get("clear_chrome", True)
+                self.clear_google_after = cfg.get("clear_google_after", False)
                 self.gps_use_random = cfg.get("gps_use_random", False)
+                self.gps_auto = cfg.get("gps_auto", False)
                 self.gps_coords_text = cfg.get("gps_coords_text", self.gps_coords_text)
                 self.device_config = cfg.get("device_config", {})
             except Exception:
@@ -258,7 +262,9 @@ class MainApp(QMainWindow):
             "reset_3g": self.reset3gCb.isChecked() if hasattr(self, 'reset3gCb') else self.reset_3g,
             "reset_3g_wait": self.reset3gWaitInput.text() if hasattr(self, 'reset3gWaitInput') else self.reset_3g_wait,
             "clear_chrome": self.clearChromeCb.isChecked() if hasattr(self, 'clearChromeCb') else self.clear_chrome,
+            "clear_google_after": self.clearGoogleAfterCb.isChecked() if hasattr(self, 'clearGoogleAfterCb') else self.clear_google_after,
             "gps_use_random": self.gpsRandomCb.isChecked() if hasattr(self, 'gpsRandomCb') else self.gps_use_random,
+            "gps_auto": self.gpsAutoCb.isChecked() if hasattr(self, 'gpsAutoCb') else self.gps_auto,
             "gps_coords_text": self.gpsCoordsArea.toPlainText() if hasattr(self, 'gpsCoordsArea') else self.gps_coords_text,
             "device_config": self._getDeviceConfigs(),
         }
@@ -453,17 +459,21 @@ class MainApp(QMainWindow):
         clearGroup = QGroupBox("Xoá dữ liệu Google App")
         clearLayout = QFormLayout()
         clearGroup.setLayout(clearLayout)
-        self.clearChromeCb = QCheckBox("Tự động xoá Google App trước mỗi lượt chạy")
+        self.clearChromeCb = QCheckBox("Xoá Google App trước mỗi lượt chạy")
         self.clearChromeCb.setChecked(bool(self.clear_chrome))
-        clearLayout.addRow(QLabel("Tự động:"), self.clearChromeCb)
+        clearLayout.addRow(QLabel("Trước lượt:"), self.clearChromeCb)
+
+        self.clearGoogleAfterCb = QCheckBox("Reset Google App sau mỗi lượt click xong (cho lượt tiếp theo mới)")
+        self.clearGoogleAfterCb.setChecked(bool(self.clear_google_after))
+        clearLayout.addRow(QLabel("Sau lượt:"), self.clearGoogleAfterCb)
 
         clearManualBtn = QPushButton("Xoá Google App ngay (thủ công)")
         clearManualBtn.clicked.connect(self.clearGoogleAppManual)
         clearLayout.addRow(QLabel("Thủ công:"), clearManualBtn)
 
-        clearLayout.addRow(QLabel("⚠ Lưu ý:"), QLabel(
-            "Xoá Google App sẽ reset quyền vị trí → cần Setup GPS lại.\n"
-            "Nên tắt tự động, dùng nút thủ công khi cần."
+        clearLayout.addRow(QLabel("Lưu ý:"), QLabel(
+            "Xoá Google App reset quyền vị trí → cần Setup GPS lại.\n"
+            "Nên dùng 'Sau lượt' thay vì 'Trước lượt' để tránh mất GPS."
         ))
         layout.addWidget(clearGroup)
 
@@ -471,6 +481,10 @@ class MainApp(QMainWindow):
         gpsGroup = QGroupBox("Fake GPS (Lexa)")
         gpsLayout = QVBoxLayout()
         gpsGroup.setLayout(gpsLayout)
+
+        self.gpsAutoCb = QCheckBox("Tự động set GPS mỗi vòng lặp (bỏ tick = chỉ set thủ công bằng nút Setup GPS)")
+        self.gpsAutoCb.setChecked(bool(self.gps_auto))
+        gpsLayout.addWidget(self.gpsAutoCb)
 
         self.gpsRandomCb = QCheckBox("Dùng toạ độ random từ list bên dưới (bỏ tick = theo IP của proxy)")
         self.gpsRandomCb.setChecked(bool(self.gps_use_random))
@@ -1088,7 +1102,9 @@ class MainApp(QMainWindow):
                 xml = d.dump_hierarchy()
                 ts = datetime.now().strftime("%Y%m%d_%H%M%S")
                 safe_serial = s.replace(":", "_")
-                save_path = os.path.join(os.getcwd(), f"{safe_serial}_{ts}.xml")
+                folder = os.path.join(os.path.expanduser("~"), "Downloads", "AutoPhoneFarm_XML")
+                os.makedirs(folder, exist_ok=True)
+                save_path = os.path.join(folder, f"{safe_serial}_{ts}.xml")
                 with open(save_path, "w", encoding="utf-8") as f:
                     f.write(xml)
                 self.updateDeviceStatus(s, f"XML saved ✓")
@@ -1301,6 +1317,7 @@ class MainApp(QMainWindow):
             reset_wait = 8
             
         do_clear_chrome = self.clearChromeCb.isChecked() if hasattr(self, 'clearChromeCb') else True
+        do_clear_google_after = self.clearGoogleAfterCb.isChecked() if hasattr(self, 'clearGoogleAfterCb') else False
 
         for dev in self.selected_devices:
             serial = dev["serial"]
@@ -1360,8 +1377,9 @@ class MainApp(QMainWindow):
                 reset_3g=do_reset_3g,
                 reset_3g_wait=reset_wait,
                 clear_chrome=effective_clear_chrome,
+                clear_google_after=do_clear_google_after,
                 proxy_type=proxy_type,
-                gps_mode=self._currentGpsMode() if (use_tmproxy or do_reset_3g) else "none",
+                gps_mode=self._currentGpsMode() if (self.gpsAutoCb.isChecked() and (use_tmproxy or do_reset_3g)) else "none",
                 gps_coords_text=self.gpsCoordsArea.toPlainText() if hasattr(self, 'gpsCoordsArea') else self.gps_coords_text
             )
             worker.moveToThread(thread)
@@ -1482,12 +1500,12 @@ class ButtonPanel(QWidget):
         )
         grid.addWidget(self.resetNormalBtn, 4, 0, 1, 4)
 
-        # ── Row 5 ─ Lấy XML Google ────────────────────────────────
-        self.dumpXmlBtn = QPushButton("🔍 Lấy XML Google (debug)")
-        self.dumpXmlBtn.setStyleSheet(
-            "background-color: #f9e2af; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
+        # ── Row 5 ─ Debug XML ──────────────────────────────────────
+        self.dumpXMLBtn = QPushButton("🔍 Dump XML (Debug Ads)")
+        self.dumpXMLBtn.setStyleSheet(
+            "background-color: #cba6f7; color: #11111b; font-weight: bold; border-radius: 4px; padding: 8px;"
         )
-        grid.addWidget(self.dumpXmlBtn, 5, 0, 1, 4)
+        grid.addWidget(self.dumpXMLBtn, 5, 0, 1, 4)
 
         for col in range(4):
             grid.setColumnStretch(col, 1)
@@ -1524,12 +1542,12 @@ class ButtonPanel(QWidget):
         self.reset3gBtn.clicked.connect(self.main_app.reset3GSelected)
         self.rebootBtn.clicked.connect(self.main_app.rebootSelected)
         self.resetNormalBtn.clicked.connect(self.main_app.resetToNormalSelected)
+        self.dumpXMLBtn.clicked.connect(self.main_app.dumpGoogleXMLSelected)
         self.setupChromeLocBtn.clicked.connect(self.main_app.setupChromeLocationSelected)
         self.lockRotationBtn.clicked.connect(self.main_app.lockRotationSelected)
         self.unlockRotationBtn.clicked.connect(self.main_app.unlockRotationSelected)
         self.startBtn.clicked.connect(lambda: self.main_app.startAutomation(mode="search"))
         self.stopBtn.clicked.connect(self.main_app.stopAutomation)
-        self.dumpXmlBtn.clicked.connect(self.main_app.dumpGoogleXMLSelected)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -17,7 +17,7 @@ import random
 import time
 import uiautomator2 as u2
 from utils.cb_helper import ADB
-from utils.ip_location import get_location_via_proxy, get_location_by_ip
+from utils.ip_location import get_location_via_proxy, get_location_by_ip, get_device_ip_location
 
 LEXA_PKG = "com.lexa.fakegps"
 LEXA_ACTIVITY = ".ui.Main"  # Activity đúng (không phải .MainActivity)
@@ -388,24 +388,30 @@ def _connect_lexa(serial):
 def setup_fake_gps_by_ip(serial, proxy_or_ip):
     """
     Lookup exit IP của proxy qua ip-api → set Lexa GPS khớp với vị trí Google thấy.
-
-    Lưu ý: nếu proxy dùng tun2tap (transparent tunnel), request HTTP trực tiếp
-    trong get_location_via_proxy không đi qua tunnel → fail → fallback random list.
-    Không fallback về host IP vì host của proxy server có thể là datacenter VN
-    dù exit IP thực sự là Mỹ.
+    Nếu không có proxy (3G mode): lookup IP thật của thiết bị qua ADB curl.
     """
+    from utils.ip_location import get_location_via_proxy, get_device_ip_location
     loc = None
+
     if ":" in (proxy_or_ip or ""):
+        # Có proxy → lookup qua proxy để lấy exit IP thật
         loc = get_location_via_proxy(proxy_or_ip)
+    else:
+        # 3G mode (không có proxy) → chạy curl trên thiết bị để lấy IP 3G
+        print(f"[Lexa][{serial}] Không có proxy → lookup IP 3G từ thiết bị...")
+        loc = get_device_ip_location(serial)
 
     if loc and loc.get("lat") is not None:
+        city = loc.get("city", "?")
+        country = loc.get("country", "?")
+        print(f"[Lexa][{serial}] GPS theo IP: {city}, {country} ({loc['lat']}, {loc['lon']})")
         d = _connect_lexa(serial)
         if d is None:
             return False, loc
         return set_fake_location(d, loc["lat"], loc["lon"]), loc
 
-    # IP lookup fail (thường do tun2tap proxy) → fallback random list do user nhập
-    print(f"[Lexa] IP lookup via proxy fail → fallback random list")
+    # Lookup fail → fallback random list
+    print(f"[Lexa] IP lookup fail → fallback random list")
     return setup_fake_gps_random(serial)
 
 
@@ -428,3 +434,21 @@ def setup_fake_gps_smart(serial, proxy_or_ip, gps_mode="ip"):
     if gps_mode == "random_file":
         return setup_fake_gps_random(serial)
     return setup_fake_gps_by_ip(serial, proxy_or_ip)
+
+
+def clear_fake_gps(serial):
+    """
+    Xóa vị trí giả: dừng Lexa + xóa mock provider → thiết bị về GPS thật.
+    """
+    try:
+        ADB.run(serial, f"shell am force-stop {LEXA_PKG}")
+    except Exception:
+        pass
+    # Xóa mock location provider
+    ADB.run(serial, f"shell appops set {LEXA_PKG} android:mock_location default")
+    ADB.run(serial, "shell settings delete secure mock_location_app")
+    ADB.run(serial, "shell settings delete global mock_location_app")
+    ADB.run(serial, "shell settings put secure mock_location 0")
+    # Về chế độ High accuracy (GPS + WiFi + Cell)
+    ADB.run(serial, "shell settings put secure location_mode 3")
+    print(f"[GPS][{serial}] Đã xóa fake GPS — thiết bị về GPS thật")

@@ -2,6 +2,7 @@
 IP → Location lookup helper.
 Dùng ip-api.com (free, không cần API key, 45 req/min).
 """
+import json
 import requests
 
 
@@ -41,6 +42,35 @@ def get_location_by_ip(ip_or_proxy, timeout=8):
         }
     except Exception as e:
         print(f"[ip_location] Error: {e}")
+        return None
+
+
+def get_device_ip_location(serial, timeout=10):
+    """
+    Lấy vị trí theo IP thật của thiết bị Android (dùng khi 3G, không có proxy).
+    Chạy curl trực tiếp trên thiết bị qua ADB shell.
+    """
+    try:
+        from utils.cb_helper import ADB
+        out = ADB.run(serial, "shell curl -s --max-time 8 http://ip-api.com/json/")
+        if not out:
+            return None
+        data = json.loads(out.strip())
+        if data.get("status") != "success":
+            print(f"[ip_location] Device IP lookup fail: {data.get('message', '?')}")
+            return None
+        return {
+            "ip":       data.get("query", ""),
+            "lat":      data.get("lat"),
+            "lon":      data.get("lon"),
+            "city":     data.get("city", ""),
+            "country":  data.get("country", ""),
+            "region":   data.get("regionName", ""),
+            "timezone": data.get("timezone", ""),
+            "isp":      data.get("isp", ""),
+        }
+    except Exception as e:
+        print(f"[ip_location] Device IP lookup err: {e}")
         return None
 
 

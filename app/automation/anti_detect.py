@@ -134,24 +134,120 @@ def human_scroll(d, direction="down"):
 
 
 # ─────────────────────────────────────────────────────────────────
+#  6b. RANDOM TAP  –  tap đại 1 chỗ, phát hiện có vào trang con không
+# ─────────────────────────────────────────────────────────────────
+def _capture(d):
+    """Chụp màn hình trả về numpy array (BGR). None nếu lỗi."""
+    try:
+        return d.screenshot(format="opencv")
+    except Exception:
+        return None
+
+
+def _frame_diff_ratio(a, b):
+    """Tỉ lệ pixel khác biệt giữa 2 frame (0..1). 1.0 nếu không so được."""
+    try:
+        import numpy as np
+        if a is None or b is None or a.shape != b.shape:
+            return 1.0
+        diff = np.abs(a.astype("int16") - b.astype("int16")).max(axis=2)
+        return float((diff > 30).mean())
+    except Exception:
+        return 1.0
+
+
+def random_tap_maybe_subpage(d, stop_check=None, serial="", remaining=10):
+    """
+    Tap random vào vùng nội dung trang web.
+    - Không trúng link (màn hình gần như không đổi) → bỏ qua, đi tiếp.
+    - Trúng → vào trang con: cuộn đọc vài giây rồi back ra (giống người thật).
+    Trả về True nếu đã vào trang con.
+    """
+    try:
+        w, h = d.window_size()
+    except Exception:
+        return False
+
+    # Vùng an toàn: tránh thanh URL (trên ~15%) và thanh điều hướng (dưới ~88%)
+    x = random.randint(int(w * 0.12), int(w * 0.88))
+    y = random.randint(int(h * 0.18), int(h * 0.82))
+
+    before = _capture(d)
+    try:
+        pkg_before = d.current_app().get("package", "")
+    except Exception:
+        pkg_before = ""
+
+    print(f"[{serial}][ANTI] Random tap ({x},{y})")
+    try:
+        d.click(x, y)
+    except Exception:
+        return False
+    random_sleep(1.5, 2.5)  # đợi trang con load nếu trúng link
+
+    try:
+        pkg_after = d.current_app().get("package", "")
+    except Exception:
+        pkg_after = pkg_before
+
+    # Nếu tap mở app ngoài (dialer tel:, store...) → back về ngay, không tính
+    if pkg_after and pkg_before and pkg_after != pkg_before:
+        print(f"[{serial}][ANTI] Tap mở app khác ({pkg_after}) → back")
+        try:
+            d.press("back")
+        except Exception:
+            pass
+        random_sleep(0.8, 1.5)
+        return False
+
+    after = _capture(d)
+    if before is None or after is None:
+        return False  # không chụp được → không đoán mò, coi như không trúng
+    ratio = _frame_diff_ratio(before, after)
+    if ratio < 0.35:
+        # Màn hình gần như không đổi → không trúng link
+        print(f"[{serial}][ANTI] Tap không trúng link (diff={ratio:.2f})")
+        return False
+
+    # Trúng → đang ở trang con: đọc lướt vài giây
+    print(f"[{serial}][ANTI] Vào trang con (diff={ratio:.2f}) → đọc lướt")
+    sub_time = min(remaining, random.uniform(5, 12))
+    sub_start = time.time()
+    while time.time() - sub_start < sub_time:
+        if stop_check and stop_check():
+            return True
+        if random.random() < 0.75:
+            human_scroll(d, "down")
+            random_sleep(1.0, 2.5)
+        else:
+            random_sleep(1.5, 3.0)
+
+    # 75% back ra trang đích, 25% ở lại trang con
+    if random.random() < 0.75:
+        try:
+            d.press("back")
+        except Exception:
+            pass
+        random_sleep(0.8, 1.5)
+    return True
+
+
+# ─────────────────────────────────────────────────────────────────
 #  6. SIMULATE READING  –  ở lại trang với hành vi đọc thực
 # ─────────────────────────────────────────────────────────────────
 def simulate_reading(d, duration, stop_check=None, serial=""):
     """
     Ở lại trang với hành vi giống người dùng tương tác thực:
-    - Cuộn liên tục xuống/lên trong suốt stay_time
-    - Random click vào nội dung trang với tần suất cao (~65%)
-    - Đôi khi back lại rồi vào tiếp (giống đọc nhiều tab)
-    - Idle ngắn giữa các hành động
+    - Cuộn xuống + idle trong suốt stay_time
+    - Thỉnh thoảng tap random; nếu trúng link thì vào trang con đọc rồi back
     """
     print(f"[{serial}][ANTI] Simulating reading for ~{duration}s")
     start = time.time()
     random_sleep(0.8, 1.5)
 
-    # Chỉ scroll down + idle, không click, không scroll up
+    # scroll_down chiếm đa số, thỉnh thoảng idle — bỏ tap random
     actions = [
         "scroll_down", "scroll_down", "scroll_down", "scroll_down",
-        "scroll_down",
         "idle", "idle",
     ]
 
@@ -167,6 +263,13 @@ def simulate_reading(d, duration, stop_check=None, serial=""):
 
             elif action == "idle":
                 random_sleep(1.5, 4.0)
+
+            elif action == "tap":
+                remaining = duration - (time.time() - start)
+                random_tap_maybe_subpage(
+                    d, stop_check=stop_check, serial=serial,
+                    remaining=max(0, remaining),
+                )
 
         except Exception:
             random_sleep(0.5, 1.5)

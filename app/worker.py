@@ -17,6 +17,7 @@ class Worker(QObject):
                  use_tmproxy=False, tmproxy_key="", data_list=None,
                  repeat_count=1, tm_location=0, tm_isp=0,
                  reset_3g=False, reset_3g_wait=8, mode="search", clear_chrome=True,
+                 clear_google_after=False,
                  proxy_type="http", gps_mode="none", gps_coords_text=""):
         super().__init__()
         self.serial = serial
@@ -34,6 +35,7 @@ class Worker(QObject):
         self.reset_3g_wait = reset_3g_wait
         self.mode = mode
         self.clear_chrome = clear_chrome
+        self.clear_google_after = clear_google_after
         self.gps_mode = gps_mode
         self.gps_coords_text = gps_coords_text
         self._is_running = True
@@ -126,17 +128,20 @@ class Worker(QObject):
                 if self.clear_chrome:
                     try:
                         GOOGLE_PKG = "com.google.android.googlequicksearchbox"
+                        CHROME_PKG = "com.android.chrome"
+                        # Chỉ force-stop, KHÔNG clear data và KHÔNG reset GAID
+                        # (reset GAID mỗi lượt làm Google coi như user mới → không show ads)
                         d.app_stop(GOOGLE_PKG)
-                        d.app_clear(GOOGLE_PKG)
-                        # Re-grant location ngay sau clear để không mất GPS permission
-                        ADB.run(self.serial, f"shell pm grant {GOOGLE_PKG} android.permission.ACCESS_FINE_LOCATION")
-                        ADB.run(self.serial, f"shell pm grant {GOOGLE_PKG} android.permission.ACCESS_COARSE_LOCATION")
-                        ADB.run(self.serial, f"shell appops set {GOOGLE_PKG} android:fine_location allow")
-                        ADB.run(self.serial, f"shell appops set {GOOGLE_PKG} android:coarse_location allow")
+                        d.app_stop(CHROME_PKG)
+                        print(f"[{self.serial}] Stop Google/Chrome OK (data giữ nguyên)")
                     except Exception as e:
                         print(f"[{self.serial}] Reset Google err: {e}")
-                    self._emit(f"{progress_rep} Resetting Google...")
-                    random_sleep(1, 2)
+                    self._emit(f"{progress_rep} Restart Google...")
+                    random_sleep(2, 3)
+                    # Set GPS theo IP proxy hiện tại sau khi reset
+                    if self.gps_mode != "none":
+                        cur_proxy = self.proxy if not self.use_tmproxy else None
+                        self._set_gps(progress_rep, cur_proxy)
 
                 for index, item in enumerate(working_data):
                     if not self._is_running:
@@ -157,10 +162,26 @@ class Worker(QObject):
                             d, [domain], self.serial,
                             self.status_update, self.stay_time,
                             keyword, self.xpath_timeout,
-                            stop_check=lambda: not self._is_running
+                            stop_check=lambda: not self._is_running,
+                            clear_before=self.clear_chrome,
+                            gps_active=(self.gps_mode != "none"),
                         )
                     except Exception as task_error:
                         self._emit(f"Task Err: {str(task_error)[:20]}")
+
+                    # Reset Google sau mỗi lượt click xong
+                    if self.clear_google_after and self._is_running:
+                        try:
+                            GOOGLE_PKG = "com.google.android.googlequicksearchbox"
+                            d.app_stop(GOOGLE_PKG)
+                            d.app_clear(GOOGLE_PKG)
+                            ADB.run(self.serial, f"shell pm grant {GOOGLE_PKG} android.permission.ACCESS_FINE_LOCATION")
+                            ADB.run(self.serial, f"shell pm grant {GOOGLE_PKG} android.permission.ACCESS_COARSE_LOCATION")
+                            ADB.run(self.serial, f"shell appops set {GOOGLE_PKG} android:fine_location allow")
+                            ADB.run(self.serial, f"shell appops set {GOOGLE_PKG} android:coarse_location allow")
+                            self._emit(f"{progress} Google reset OK")
+                        except Exception as clear_err:
+                            print(f"[{self.serial}] Clear after err: {clear_err}")
 
             self._emit("Completed All")
 
@@ -168,11 +189,24 @@ class Worker(QObject):
             print(f"[{self.serial}] Error: {e}")
             self._emit(f"Error: {str(e)[:20]}")
         finally:
-            # ── Cleanup: Tắt Tun2TAP + khôi phục bàn phím về ban đầu ──
+            # ── Cleanup: Tắt Tun2TAP + khôi phục bàn phím + xóa GPS ảo ──
             try:
                 RealPhone.restore_keyboard(self.serial)
                 print(f"[{self.serial}] Keyboard restored (cleanup)")
             except Exception as kb_err:
                 print(f"[{self.serial}] Keyboard cleanup error: {kb_err}")
+            if self.gps_mode != "none":
+                try:
+                    from app.automation.gps_helper import clear_fake_gps
+                    clear_fake_gps(self.serial)
+                except Exception as gps_err:
+                    print(f"[{self.serial}] Clear GPS err: {gps_err}")
+            # Đóng Chrome + xóa recent apps (KHÔNG đóng Google)
+            try:
+                ADB.run(self.serial, "shell am force-stop com.android.chrome")
+                ADB.run(self.serial, "shell am task removeall")
+                print(f"[{self.serial}] Đã đóng Chrome + xóa recent apps")
+            except Exception as re:
+                print(f"[{self.serial}] Clear recents err: {re}")
             self._emit("Cleanup Done")
             self.finished.emit()

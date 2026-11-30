@@ -72,15 +72,23 @@ class RealPhone:
 
     # ── Network / 3G reset ─────────────────────
     @staticmethod
-    def reset_3g(serial, wait_seconds=8):
+    def reset_3g(serial, wait_seconds=8, off_seconds=5):
         """
-        Toggle mobile data off → on to force new IP assignment.
-        Requires Android 7+ (svc data enable/disable).
+        Reset IP bằng cách BẬT/TẮT chế độ máy bay (airplane mode).
+        Bật máy bay → tắt sóng hẳn (off_seconds giây) → tắt máy bay để SIM
+        đăng ký lại mạng và được cấp IP mới. Cách này ăn chắc hơn svc data
+        (vốn hay giữ nguyên IP cũ vì session PDP không rớt).
         """
-        ADB.run(serial, "shell svc data disable")
-        time.sleep(2)
-        ADB.run(serial, "shell svc data enable")
-        time.sleep(wait_seconds)  # wait for new IP
+        # Bật chế độ máy bay → ngắt sóng di động hoàn toàn
+        ADB.run(serial, "shell cmd connectivity airplane-mode enable")   # Android 11+ (không cần root)
+        ADB.run(serial, "shell settings put global airplane_mode_on 1")  # dự phòng máy đời cũ
+        ADB.run(serial, "shell am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true")
+        time.sleep(off_seconds)              # giữ máy bay đủ lâu để mạng rớt hẳn → IP mới
+        # Tắt chế độ máy bay → SIM đăng ký lại mạng
+        ADB.run(serial, "shell cmd connectivity airplane-mode disable")
+        ADB.run(serial, "shell settings put global airplane_mode_on 0")
+        ADB.run(serial, "shell am broadcast -a android.intent.action.AIRPLANE_MODE --ez state false")
+        time.sleep(wait_seconds)             # đợi SIM bắt lại sóng + cấp IP mới
 
     @staticmethod
     def toggle_airplane(serial, wait_seconds=10):
